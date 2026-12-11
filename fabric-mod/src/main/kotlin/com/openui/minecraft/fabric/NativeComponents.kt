@@ -5,6 +5,7 @@ import com.openui.lang.OpenUIValue
 
 internal fun registerDefaults(registry: MinecraftRendererRegistry): MinecraftRendererRegistry = registry.apply {
     register("Stack", ::stack)
+    register("Tabs", ::tabs)
     register("Card", ::card)
     register("CardHeader") { it.heading("title", "subtitle") }
     register("InlineHeader") { it.heading("heading", "description") }

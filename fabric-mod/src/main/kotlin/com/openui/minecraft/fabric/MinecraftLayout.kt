@@ -51,7 +51,7 @@ public class MinecraftLayout internal constructor(
 internal data class Placement(val layout: MinecraftLayout, val x: Int, val y: Int, val width: Int)
 
 internal class Control(
-    val identity: NodeIdentity,
+    val identity: Any,
     val create: () -> AbstractWidget,
     val update: (AbstractWidget) -> Unit,
 )
@@ -85,6 +85,7 @@ public class MinecraftRenderContext internal constructor(
     public val font: Font,
     public val theme: OpenUITheme,
     internal val session: OpenUISession,
+    internal val tabSelection: TabSelection,
     private val measureNode: (RenderNode, Int) -> MinecraftLayout,
 ) {
     public fun prop(name: String): OpenUIValue? = node.element.props[name]

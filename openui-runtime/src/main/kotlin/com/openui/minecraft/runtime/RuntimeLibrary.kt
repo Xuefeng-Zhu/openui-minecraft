@@ -24,6 +24,7 @@ public class RuntimeLibrary private constructor(
     public val spec: OpenUIObject,
     private val functions: Map<String, OpenUIFunctionImpl>,
     internal val formNameProps: Map<String, String>,
+    private val promptComponents: Set<String>? = null,
 ) {
     internal val parser: Library = Library.fromSpec(parserSpec(spec), functions)
 
@@ -47,31 +48,38 @@ public class RuntimeLibrary private constructor(
             "description" to OpenUIValue.of(component.description),
         )
         val formProps = component.formNameProp?.let { formNameProps + (name to it) } ?: formNameProps
-        return RuntimeLibrary(spec.with("components" to components.with(name to entry), "schema" to updatedSchema), functions, formProps)
+        return RuntimeLibrary(
+            spec.with("components" to components.with(name to entry), "schema" to updatedSchema),
+            functions, formProps, promptComponents?.plus(name),
+        )
     }
 
     /** The positional names of an action's arguments. */
     public fun actionParameters(name: String): List<String> =
         (spec["schema"]?.get("actions")?.get(name)?.get("params")?.get("properties") as? OpenUIObject)?.keys.orEmpty()
 
-    /** Generates instructions from this exact library and the supplied options. */
-    public fun systemPrompt(options: PromptOptions = PromptOptions()): String = generatePrompt(spec, options)
+    /** Generates instructions for the host's component catalog and the supplied options. */
+    public fun systemPrompt(options: PromptOptions = PromptOptions()): String =
+        generatePrompt(promptComponents?.let { minecraftPromptSpec(spec, it) } ?: spec, options)
 
     public companion object {
+        private val formProps = mapOf("Form" to "name")
+
         private val bundled: RuntimeLibrary by lazy {
             val json = checkNotNull(RuntimeLibrary::class.java.getResourceAsStream("openui-library.json"))
                 .bufferedReader().use { it.readText() }
-            fromJson(json)
+            RuntimeLibrary(readSpec(json), emptyMap(), formProps, minecraftPromptComponents)
         }
 
         /** Loads the 82 default library components and the two chat follow-up components. */
         public fun default(): RuntimeLibrary = bundled
 
         /** Compiles an exported LibrarySpec, with optional implementations of its custom functions. */
-        public fun fromJson(json: String, functions: Map<String, OpenUIFunctionImpl> = emptyMap()): RuntimeLibrary {
-            val spec = OpenUIValue.fromJson(json) as? OpenUIObject ?: error("LibrarySpec must be an object")
-            return RuntimeLibrary(spec, functions.toMap(), mapOf("Form" to "name"))
-        }
+        public fun fromJson(json: String, functions: Map<String, OpenUIFunctionImpl> = emptyMap()): RuntimeLibrary =
+            RuntimeLibrary(readSpec(json), functions.toMap(), formProps)
+
+        private fun readSpec(json: String): OpenUIObject =
+            OpenUIValue.fromJson(json) as? OpenUIObject ?: error("LibrarySpec must be an object")
     }
 }
 

@@ -1,11 +1,12 @@
 package com.openui.minecraft.fabric
 
-import com.openui.minecraft.runtime.NodeIdentity
+import com.mojang.blaze3d.platform.InputConstants
 import com.openui.minecraft.runtime.OpenUISession
 import com.openui.minecraft.runtime.RenderFrame
 import com.openui.minecraft.runtime.RenderNode
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.AbstractWidget
+import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
@@ -19,12 +20,15 @@ public class OpenUIScreen(
     private val theme: OpenUITheme = OpenUITheme(),
     private val onTick: (OpenUISession) -> Unit = {},
     private val status: () -> String = { "" },
+    private val onClose: () -> Unit = {},
 ) : Screen(Component.literal("OpenUI")) {
-    private data class PositionedWidget(val widget: AbstractWidget, val top: Int)
-    private val widgets = RetainedWidgets<NodeIdentity, AbstractWidget>()
+    private data class PositionedWidget(val widget: AbstractWidget, val top: Int, val identity: Any)
+    private data class RetryControl(val id: String)
+    private val widgets = RetainedWidgets<Any, AbstractWidget>()
     private val failedWidgets = mutableSetOf<AbstractWidget>()
     private var positioned = emptyList<PositionedWidget>()
     private var pending: RenderFrame? = session.frame
+    private val tabSelection = TabSelection { pending = session.frame }
     private val subscription = session.subscribe { pending = it }
     private var layout: MinecraftLayout? = null
     private var scroll = 0
@@ -68,6 +72,7 @@ public class OpenUIScreen(
         closed = true
         subscription.close()
         session.close()
+        onClose()
     }
 
     override fun extractRenderState(graphics: GuiGraphicsExtractor) {
@@ -122,6 +127,7 @@ public class OpenUIScreen(
     }
 
     override fun keyPressed(event: KeyEvent): Boolean {
+        if (navigateTabs(event)) return true
         val previous = focused
         val handled = super.keyPressed(event)
         if (!closed) {
@@ -129,6 +135,22 @@ public class OpenUIScreen(
             if (focused !== previous) revealFocus()
         }
         return handled
+    }
+
+    private fun navigateTabs(event: KeyEvent): Boolean {
+        val direction = when (event.key()) {
+            InputConstants.KEY_LEFT -> -1
+            InputConstants.KEY_RIGHT -> 1
+            else -> return false
+        }
+        val current = positioned.firstOrNull { it.widget === focused }?.identity as? TabButtonKey ?: return false
+        val group = session.frame.node(current.group) ?: return false
+        val next = tabSelection.move(group, current.value, direction) ?: return false
+        flushFrame()
+        val destination = positioned.firstOrNull { it.identity == TabButtonKey(current.group, next) }
+        destination?.let { setFocused(it.widget) }
+        revealFocus()
+        return true
     }
 
     private fun inViewport(x: Double, y: Double): Boolean =
@@ -151,7 +173,9 @@ public class OpenUIScreen(
 
     private fun reconcile(frame: RenderFrame) {
         pending = null
-        layout = frame.tree?.let { measure(frame, it, contentWidth) }
+        tabSelection.retain(frame)
+        val content = frame.tree?.let { measure(frame, it, contentWidth) }
+        layout = withQueryFeedback(frame, content)
         val arranged = mutableListOf<PositionedWidget>()
         layout?.let { arrange(it, left, 0, contentWidth, arranged) }
         widgets.finish(::addWidget) { widget ->
@@ -163,9 +187,42 @@ public class OpenUIScreen(
         scrollTo(scroll)
     }
 
+    private fun withQueryFeedback(frame: RenderFrame, content: MinecraftLayout?): MinecraftLayout? {
+        val feedback = queryFeedback(frame)
+        if (feedback.isEmpty()) return content
+        var y = 0
+        val parts = buildList {
+            for (item in feedback) {
+                val retryWidth = if (item.canRetry) minOf(68, contentWidth / 2) else 0
+                val labelWidth = (contentWidth - retryWidth - theme.spacing).coerceAtLeast(1)
+                val lines = font.split(Component.literal(item.message), labelWidth)
+                val rowHeight = maxOf(theme.controlHeight, lines.size * font.lineHeight)
+                val color = if (item.canRetry) theme.error else theme.muted
+                val label = MinecraftLayout(rowHeight) { graphics, x, top ->
+                    lines.forEachIndexed { index, line ->
+                        graphics.text(font, line, x, top + index * font.lineHeight + 3, color, false)
+                    }
+                }
+                add(Placement(label, 0, y, labelWidth))
+                if (item.canRetry) {
+                    val control = Control(RetryControl(item.id), {
+                        Button.builder(Component.literal("Retry")) {
+                            queryFeedback(session.frame).firstOrNull { it.id == item.id }?.retry(session)
+                        }.createNarration { message -> Component.literal("${item.id}: ").append(message.get()) }.build()
+                    }, {})
+                    val button = MinecraftLayout(theme.controlHeight, { _, _, _ -> }, emptyList(), control)
+                    add(Placement(button, contentWidth - retryWidth, y, retryWidth))
+                }
+                y += rowHeight + theme.spacing
+            }
+            if (content != null) add(Placement(content, 0, y, contentWidth))
+        }
+        return MinecraftLayout(y + (content?.height ?: 0), { _, _, _ -> }, parts)
+    }
+
     private fun measure(frame: RenderFrame, node: RenderNode, width: Int): MinecraftLayout {
         val type = node.identity.componentType
-        val context = MinecraftRenderContext(node, frame, width, font, theme, session) { child, available ->
+        val context = MinecraftRenderContext(node, frame, width, font, theme, session, tabSelection) { child, available ->
             measure(frame, child, available)
         }
         val renderer = registry[type] ?: return context.text("[$type]", theme.muted)
@@ -201,9 +258,9 @@ public class OpenUIScreen(
                     control.update(it)
                     if (it in failedWidgets) it.active = false
                 }
-                arranged += PositionedWidget(widget, y)
+                arranged += PositionedWidget(widget, y, control.identity)
             } catch (failure: Exception) {
-                rendererLog.warn("Could not update OpenUI widget {}", control.identity.componentType, failure)
+                rendererLog.warn("Could not update OpenUI widget {}", control.identity, failure)
             }
         }
         box.children.forEach { arrange(it.layout, x + it.x, y + it.y, it.width, arranged) }

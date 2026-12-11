@@ -5,14 +5,30 @@ import com.openui.lang.OpenUIValue
 import com.openui.minecraft.runtime.ComponentSpec
 import com.openui.minecraft.runtime.OpenUISession
 import com.openui.minecraft.runtime.RuntimeLibrary
+import com.openui.minecraft.runtime.ToolProvider
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /** Bundled offline replays that the client can open without a world. */
 public enum class Demo(public val commandName: String) {
     DASHBOARD("dashboard"),
-    FORM("form");
+    FORM("form"),
+    QUERY("query");
 
     internal fun source(): String = checkNotNull(javaClass.getResource("/assets/openui/demos/$commandName.oui"))
         .readText(Charsets.UTF_8)
+}
+
+internal fun queryDemoTools(): ToolProvider {
+    var attempts = 0
+    return ToolProvider { name, _ ->
+        if (name != "stock") return@ToolProvider null
+        val attempt = ++attempts
+        CompletableFuture.supplyAsync({
+            if (attempt == 1) error("Warehouse unavailable")
+            OpenUIValue.of("24 crates")
+        }, CompletableFuture.delayedExecutor(750, TimeUnit.MILLISECONDS))
+    }
 }
 
 /** ProgressBar is a Minecraft extension to the bundled OpenUI library. */

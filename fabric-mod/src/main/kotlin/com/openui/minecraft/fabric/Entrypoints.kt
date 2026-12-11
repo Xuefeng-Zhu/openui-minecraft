@@ -3,6 +3,7 @@ package com.openui.minecraft.fabric
 import com.mojang.blaze3d.Blaze3D
 import com.mojang.blaze3d.platform.InputConstants
 import com.mojang.brigadier.arguments.IntegerArgumentType
+import com.mojang.brigadier.arguments.StringArgumentType
 import com.openui.minecraft.runtime.ActionEvent
 import com.openui.minecraft.runtime.OpenUISession
 import net.fabricmc.api.ClientModInitializer
@@ -24,7 +25,7 @@ public object OpenUIMod : ModInitializer {
 
 public object OpenUIClient : ClientModInitializer {
     private const val DEFAULT_RATE = 10
-    private var requestedDemo: Pair<Demo, Int>? = null
+    private var requestedScreen: ((Minecraft) -> Unit)? = null
 
     override fun onInitializeClient() {
         ClientCommandRegistrationCallback.EVENT.register { dispatcher, _ ->
@@ -35,7 +36,17 @@ public object OpenUIClient : ClientModInitializer {
                     .then(argument("charsPerTick", IntegerArgumentType.integer(1, 200))
                         .executes { request(demo, IntegerArgumentType.getInteger(it, "charsPerTick")) }))
             }
-            dispatcher.register(literal("openui").then(demos))
+            val stream = literal("stream").then(argument("url", StringArgumentType.greedyString())
+                .executes { context ->
+                    val uri = runCatching { URI(StringArgumentType.getString(context, "url")) }.getOrNull()
+                    if (uri == null || uri.host == null || uri.scheme?.lowercase() !in setOf("http", "https")) {
+                        context.source.sendError(Component.literal("Enter an HTTP or HTTPS stream URL."))
+                        return@executes 0
+                    }
+                    requestedScreen = { client -> openStream(client, uri) }
+                    1
+                })
+            dispatcher.register(literal("openui").then(demos).then(stream))
         }
 
         val key = KeyMappingHelper.registerKeyMapping(KeyMapping(
@@ -45,15 +56,15 @@ public object OpenUIClient : ClientModInitializer {
             while (key.consumeClick()) {
                 if (client.gui.screen() == null && client.player != null) request(Demo.DASHBOARD, DEFAULT_RATE)
             }
-            requestedDemo?.let { (demo, rate) ->
-                requestedDemo = null
-                openDemo(client, demo, rate)
+            requestedScreen?.let { open ->
+                requestedScreen = null
+                open(client)
             }
         }
     }
 
     private fun request(demo: Demo, rate: Int): Int {
-        requestedDemo = demo to rate
+        requestedScreen = { client -> openDemo(client, demo, rate) }
         return 1
     }
 
@@ -62,10 +73,19 @@ public object OpenUIClient : ClientModInitializer {
         require(charsPerTick in 1..200)
         val replay = DemoReplay(demo.source(), charsPerTick)
         lateinit var screen: OpenUIScreen
-        val session = OpenUISession(demoLibrary, onAction = { handleAction(client, screen, it) })
+        val tools = if (demo == Demo.QUERY) queryDemoTools() else null
+        val session = OpenUISession(demoLibrary, tools = tools, onAction = { handleAction(client, screen, it) })
         screen = OpenUIScreen(session, onTick = replay::tick, status = replay::status)
         client.gui.setScreen(screen)
         return screen
+    }
+
+    private fun openStream(client: Minecraft, uri: URI) {
+        val stream = LiveStream(uri)
+        lateinit var screen: OpenUIScreen
+        val session = OpenUISession(demoLibrary, onAction = { handleAction(client, screen, it) })
+        screen = OpenUIScreen(session, onTick = stream::tick, status = stream::status, onClose = stream::close)
+        client.gui.setScreen(screen)
     }
 
     private fun handleAction(client: Minecraft, screen: OpenUIScreen, event: ActionEvent) {
@@ -95,6 +115,6 @@ public object OpenUIClient : ClientModInitializer {
     }
 
     private fun chat(client: Minecraft, message: String) {
-        client.gui.hud.getChat().addClientSystemMessage(Component.literal("[OpenUI replay] $message"))
+        client.gui.hud.getChat().addClientSystemMessage(Component.literal("[OpenUI] $message"))
     }
 }

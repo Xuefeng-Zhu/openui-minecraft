@@ -10,6 +10,7 @@ import com.openui.lang.OpenUIErrorSource
 import com.openui.lang.OpenUIObject
 import com.openui.lang.OpenUIValue
 import com.openui.lang.ParseResult
+import com.openui.lang.RefType
 import com.openui.lang.Store
 import com.openui.lang.mergeStatements
 import java.util.concurrent.CompletableFuture
@@ -45,10 +46,13 @@ public class OpenUISession(
     private val actions = Actions(this, onAction)
     private val work = ConcurrentLinkedQueue<() -> Unit>()
     private val queries = QueryManager(::requestTool, ::toolNames)
-    private val mutations = LinkedHashMap<String, MutationResult>()
+    private class MutationEntry(val toolName: String, var pending: ((Boolean) -> Unit)?) {
+        var result = MutationResult(MutationResult.Status.Loading)
+        var error: OpenUIError? = null
+    }
+
+    private val mutations = LinkedHashMap<String, MutationEntry>()
     private val actionErrors = LinkedHashMap<String, List<OpenUIError>>()
-    private val mutationErrors = LinkedHashMap<String, OpenUIError>()
-    private var programVersion = 0
     @Volatile private var closed = false
 
     /** Current source, including an unfinished tail when streaming. */
@@ -109,8 +113,8 @@ public class OpenUISession(
         ensureOpen()
         check(!streaming) { "End the current stream before applying a patch" }
         text = StringBuilder(mergeStatements(MessageContent.extract(source), MessageContent.extract(patch)))
-        invalidateMutations()
         readParse { library.parser.parse(MessageContent.extract(source)) }
+        reconcileMutations()
         return refresh()
     }
 
@@ -180,15 +184,16 @@ public class OpenUISession(
 
     /**
      * Dispatches the visible component's action prop. A missing plan sends [label] as a
-     * conversation event. Pass false for [validate] on controls such as Cancel.
+     * conversation event. Buttons follow the form validation rules for their variant and action.
      */
     public fun press(
         identity: NodeIdentity,
         label: String,
         actionProp: String = "action",
-        validate: Boolean = true,
+        validate: Boolean = shouldValidatePress(identity, actionProp),
     ): CompletionStage<Boolean> {
         ensureOpen()
+        if (streaming) return CompletableFuture.completedFuture(false)
         val node = frame.node(identity) ?: return CompletableFuture.completedFuture(false)
         if (validate && !forms.validate(node.formIdentity, tree.byIdentity)) {
             refresh()
@@ -201,6 +206,18 @@ public class OpenUISession(
             else -> return CompletableFuture.completedFuture(false)
         }
         return actions.run(steps, node)
+    }
+
+    private fun shouldValidatePress(identity: NodeIdentity, actionProp: String): Boolean {
+        if (identity.componentType != "Button") return true
+        val props = frame.node(identity)?.element?.props ?: return true
+        val variant = props["variant"]?.stringOrNull().orEmpty().ifEmpty { "primary" }
+        if (variant != "primary") return false
+        val plan = props[actionProp] as? OpenUIActionPlanValue ?: return true
+        return plan.steps.any { step ->
+            step is ActionStep.ContinueConversation || step is ActionStep.Custom ||
+                (step is ActionStep.Run && step.refType == RefType.Mutation)
+        }
     }
 
     /** Requests a fresh fetch for a query, including one in the error state. */
@@ -244,25 +261,25 @@ public class OpenUISession(
     internal fun runMutation(id: String, completed: (Boolean) -> Unit) {
         val result = parsed
         val declaration = result?.mutationStatements?.firstOrNull { it.statementId == id }
-        if (streaming || result == null || declaration == null || mutations[id]?.status == MutationResult.Status.Loading) {
+        if (streaming || result == null || declaration == null || mutations[id]?.result?.status == MutationResult.Status.Loading) {
             completed(false)
             return
         }
         val node = trackActionErrors("mutation:$id") { evaluation ->
             result.toMutationNode(declaration, evaluation)
         }
-        val version = programVersion
-        mutations[id] = MutationResult(MutationResult.Status.Loading)
-        mutationErrors.remove(id)
+        val entry = MutationEntry(node.toolName, completed)
+        mutations[id] = entry
         requestTool(node.toolName, node.args) { outcome ->
-            if (version != programVersion) return@requestTool
+            if (mutations[id] !== entry) return@requestTool
             when (outcome) {
-                is ToolResult.Success -> mutations[id] = MutationResult(MutationResult.Status.Success, outcome.value)
+                is ToolResult.Success -> entry.result = MutationResult(MutationResult.Status.Success, outcome.value)
                 is ToolResult.Failure -> {
-                    mutations[id] = MutationResult(MutationResult.Status.Error, error = OpenUIValue.of(outcome.message))
-                    mutationErrors[id] = toolDiagnostic(OpenUIErrorSource.Mutation, id, node.toolName, outcome, ::toolNames)
+                    entry.result = MutationResult(MutationResult.Status.Error, error = OpenUIValue.of(outcome.message))
+                    entry.error = toolDiagnostic(OpenUIErrorSource.Mutation, id, node.toolName, outcome, ::toolNames)
                 }
             }
+            entry.pending = null
             completed(outcome is ToolResult.Success)
         }
         refresh()
@@ -284,11 +301,26 @@ public class OpenUISession(
     }
 
     private fun invalidateMutations() {
-        programVersion++
         actions.stop()
         mutations.clear()
-        mutationErrors.clear()
         actionErrors.clear()
+    }
+
+    private fun reconcileMutations() {
+        if (mutations.isEmpty()) return
+        val result = parsed
+        val declarations = result?.mutationStatements.orEmpty().associateBy { it.statementId }
+        val evaluation = context()
+        val removed = mutations.keys.filter { id ->
+            val declaration = declarations[id]
+            val tool = if (result != null && declaration != null) result.toMutationNode(declaration, evaluation).toolName else null
+            tool != mutations.getValue(id).toolName
+        }
+        val stopped = removed.mapNotNull { id ->
+            actionErrors.remove("mutation:$id")
+            mutations.remove(id)?.pending
+        }
+        stopped.forEach { it(false) }
     }
 
     private fun readParse(parse: () -> ParseResult) {
@@ -310,7 +342,7 @@ public class OpenUISession(
     }
 
     private fun context(reportError: (OpenUIError) -> Unit = {}): EvaluationContext =
-        EvaluationContext(store.snapshot, queries.results(), mutations.toMap(), reportError)
+        EvaluationContext(store.snapshot, queries.results(), mutations.mapValues { it.value.result }, reportError)
 
     private fun refresh(): RenderFrame {
         val result = parsed
@@ -324,7 +356,7 @@ public class OpenUISession(
         val queryStates = queries.states()
         val errors = (
             meta?.errors.orEmpty() + listOfNotNull(parseFailure) + runtimeErrors +
-                queryStates.values.mapNotNull { it.error } + mutationErrors.values + actionErrors.values.flatten()
+                queryStates.values.mapNotNull { it.error } + mutations.values.mapNotNull { it.error } + actionErrors.values.flatten()
             ).filterNot { streaming && it.code == OpenUIErrorCode.NoRoot }
         frame = RenderFrame(
             tree.root, store.snapshot, result?.stateDeclarations ?: OpenUIObject.Empty, streaming,

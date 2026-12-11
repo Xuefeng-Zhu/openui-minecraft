@@ -6,11 +6,28 @@ import com.openui.lang.get
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 internal class LibraryTest {
+    @Test
+    fun defaultPromptAdvertisesRenderableComponentsAndChildDescriptors() {
+        val library = RuntimeLibrary.default()
+        val prompt = library.systemPrompt()
+        for (type in listOf("Stack", "Tabs", "TabItem", "Form", "SelectItem", "CheckBoxItem", "SwitchItem", "Col")) {
+            assertContains(prompt, "$type(")
+        }
+        for (type in listOf("BarChart", "Series", "Icon", "EditableTable", "FollowUpItem")) {
+            assertFalse(Regex("\\b$type\\b").containsMatchIn(prompt), type)
+        }
+        OpenUISession(library).use { session ->
+            session.load("""root = Stack([BarChart(["One"], [Series("Value", [1])])])""")
+            assertEquals("BarChart", session.frame.tree?.children?.single()?.element?.typeName)
+        }
+    }
+
     @Test
     fun allNineRulesAcceptAndRejectValues() {
         val rules = listOf(
@@ -43,7 +60,7 @@ internal class LibraryTest {
         val prompt = library.systemPrompt(PromptOptions(tools = listOf("playerStats"), editMode = true))
         assertEquals(prompt, library.systemPrompt(PromptOptions(tools = listOf("playerStats"), editMode = true)))
         assertContains(prompt, "PlayerBadge(name: string)")
-        assertContains(prompt, "FollowUpItem(")
+        assertContains(prompt, "TextContent(")
         assertContains(prompt, "@Each(")
         assertContains(prompt, "playerStats")
         assertContains(prompt, "changed statements")

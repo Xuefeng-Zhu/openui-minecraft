@@ -15,25 +15,48 @@ internal class QueryManager(
     private val call: (String, OpenUIValue, (ToolResult) -> Unit) -> Unit,
     private val availableNames: () -> Set<String>,
 ) {
-    private data class Request(val key: String, val reads: List<OpenUIValue?>)
-
-    private class Entry {
-        var request: Request? = null
-        var token: Any? = null
-        var result: OpenUIValue? = null
-        var defaults: OpenUIValue = OpenUIValue.NULL
-        var error: OpenUIError? = null
-        var status = QueryStatus.Idle
-        var interval: Double? = null
-        var lastFinishedNanos: Long? = null
+    private class Fetch(val node: QueryNode) {
+        var running = false
+        var refreshQueued = false
+        var outcome: ToolResult? = null
+        var data: OpenUIValue? = null
+        var startedNanos = 0L
+        var finishedNanos = 0L
     }
 
+    private class Entry {
+        var fetch: Fetch? = null
+            set(value) {
+                if (field !== value) {
+                    previousData = field?.data ?: previousData
+                    field = value
+                }
+            }
+        private var previousData: OpenUIValue? = null
+        val result: OpenUIValue? get() = fetch?.data ?: previousData
+        var defaults: OpenUIValue = OpenUIValue.NULL
+        var invalid: OpenUIError? = null
+        var waiting = false
+        var interval: Double? = null
+
+        val status: QueryStatus get() = when {
+            invalid != null -> QueryStatus.Error
+            waiting -> QueryStatus.Waiting
+            fetch?.running == true -> if (result == null) QueryStatus.Loading else QueryStatus.Refetching
+            fetch?.outcome is ToolResult.Failure -> QueryStatus.Error
+            fetch?.outcome is ToolResult.Success -> QueryStatus.Success
+            else -> QueryStatus.Idle
+        }
+    }
+
+    private val cache = HashMap<String, Fetch>()
     private var order: List<QueryStatementInfo> = emptyList()
     private var blocked: List<QueryStatementInfo> = emptyList()
     private var entries = LinkedHashMap<String, Entry>()
 
     fun clear() {
         entries.clear()
+        cache.clear()
         order = emptyList()
         blocked = emptyList()
     }
@@ -77,7 +100,8 @@ internal class QueryManager(
         now: Long,
         force: String? = null,
     ): Boolean {
-        var started = false
+        var accepted = false
+        val requests = LinkedHashSet<Fetch>()
         for (statement in blocked) {
             val entry = entries.getValue(statement.statementId)
             entry.defaults = statement.defaultsAst?.let { parsed.evaluate(it, context) }.orNullValue()
@@ -98,56 +122,54 @@ internal class QueryManager(
                 node.cacheKey
             } catch (failure: OpenUIException) {
                 wait(entry)
-                entry.status = QueryStatus.Error
-                entry.error = OpenUIError(OpenUIErrorSource.Query, failure.error.code, failure.error.message, id, toolName = node.toolName)
+                entry.invalid = OpenUIError(OpenUIErrorSource.Query, failure.error.code, failure.error.message, id, toolName = node.toolName)
                 continue
             }
-            val request = Request(key, dependencies.map { it.result })
-            if (entry.request != request || (entry.token == null && (force == id || due(entry, now)))) {
-                start(node, entry, request)
-                if (force == id) started = true
+            entry.waiting = false
+            entry.invalid = null
+            val fetch = cache.getOrPut(key) { Fetch(node) }
+            entry.fetch = fetch
+            if (force == id) accepted = true
+            if (force == id || due(entry, now) || (!fetch.running && (fetch.refreshQueued || fetch.outcome == null))) {
+                requests += fetch
             }
         }
-        return started
+        val active = entries.values.mapNotNullTo(HashSet()) { it.fetch }
+        cache.values.retainAll(active)
+        for (fetch in requests) {
+            if (fetch.running) fetch.refreshQueued = true else start(fetch, now)
+        }
+        return accepted
     }
 
-    fun hasDue(now: Long): Boolean =
-        entries.values.any { it.token == null && it.status != QueryStatus.Waiting && due(it, now) }
+    fun hasDue(now: Long): Boolean = entries.values.any { due(it, now) }
 
     private fun due(entry: Entry, now: Long): Boolean {
         val interval = entry.interval ?: return false
-        val finished = entry.lastFinishedNanos ?: return false
+        val fetch = entry.fetch ?: return false
+        if (fetch.refreshQueued || (!fetch.running && fetch.outcome == null)) return false
+        val since = if (fetch.running) fetch.startedNanos else fetch.finishedNanos
         return interval.isFinite() && interval > 0 &&
-            now - finished >= (interval * TimeUnit.SECONDS.toNanos(1)).toLong()
+            now - since >= (interval * TimeUnit.SECONDS.toNanos(1)).toLong().coerceAtLeast(1)
     }
 
     private fun wait(entry: Entry) {
-        entry.token = null
-        entry.request = null
-        entry.error = null
-        entry.status = QueryStatus.Waiting
+        entry.fetch = null
+        entry.invalid = null
+        entry.waiting = true
     }
 
-    private fun start(node: QueryNode, entry: Entry, request: Request) {
-        val token = Any()
-        entry.token = token
-        entry.request = request
-        entry.error = null
-        entry.status = if (entry.result == null) QueryStatus.Loading else QueryStatus.Refetching
+    private fun start(fetch: Fetch, now: Long) {
+        val node = fetch.node
+        fetch.running = true
+        fetch.refreshQueued = false
+        fetch.startedNanos = now
         call(node.toolName, node.args) { result ->
-            if (entries[node.statementId] !== entry || entry.token !== token) return@call
-            entry.token = null
-            entry.lastFinishedNanos = System.nanoTime()
-            when (result) {
-                is ToolResult.Success -> {
-                    entry.result = result.value
-                    entry.status = QueryStatus.Success
-                }
-                is ToolResult.Failure -> {
-                    entry.status = QueryStatus.Error
-                    entry.error = toolDiagnostic(OpenUIErrorSource.Query, node.statementId, node.toolName, result, availableNames)
-                }
-            }
+            if (cache[node.cacheKey] !== fetch) return@call
+            fetch.running = false
+            fetch.finishedNanos = System.nanoTime()
+            fetch.outcome = result
+            if (result is ToolResult.Success) fetch.data = result.value
         }
     }
 
@@ -155,8 +177,13 @@ internal class QueryManager(
         for ((id, entry) in this@QueryManager.entries) entry.result?.let { put(id, it) }
     }
 
-    fun states(): Map<String, QueryState> = entries.mapValues { (_, entry) ->
-        QueryState(entry.status, entry.result ?: entry.defaults, entry.error)
+    fun states(): Map<String, QueryState> = entries.mapValues { (id, entry) ->
+        val fetch = entry.fetch
+        val failure = fetch?.outcome as? ToolResult.Failure
+        val error = entry.invalid ?: if (failure != null && !fetch.running) {
+            toolDiagnostic(OpenUIErrorSource.Query, id, fetch.node.toolName, failure, availableNames)
+        } else null
+        QueryState(entry.status, entry.result ?: entry.defaults, error)
     }
 }
 

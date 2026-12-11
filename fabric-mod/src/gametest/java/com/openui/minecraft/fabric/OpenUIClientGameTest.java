@@ -1,6 +1,7 @@
 package com.openui.minecraft.fabric;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.openui.minecraft.runtime.QueryStatus;
 import com.openui.minecraft.runtime.RenderFrame;
 import kotlin.Unit;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -19,6 +20,8 @@ public final class OpenUIClientGameTest implements FabricClientGameTest {
         dashboard(context);
         form(context);
         retainsFocusedInput(context);
+        retriesQuery(context);
+        switchesTabsWithArrowKeys(context);
         context.setScreen(TitleScreen::new);
     }
 
@@ -132,6 +135,58 @@ public final class OpenUIClientGameTest implements FabricClientGameTest {
         });
         context.takeScreenshot("retained-sibling");
         context.runOnClient(client -> screen.getSession().end());
+    }
+
+    private static void retriesQuery(ClientGameTestContext context) {
+        var screen = context.computeOnClient(client -> OpenUIClient.INSTANCE.openDemo(client, Demo.QUERY, 200));
+        context.waitFor(client -> {
+            var stock = screen.getSession().getFrame().getQueries().get("stock");
+            return stock != null && stock.getStatus() == QueryStatus.Error;
+        }, 100);
+        var retry = context.computeOnClient(client -> {
+            var stock = screen.getSession().getFrame().getQueries().get("stock");
+            require("Unknown".equals(text(stock.getData())), "The failed query lost its default");
+            return widget(screen, Button.class, "Retry");
+        });
+        click(context, screen, retry);
+        context.waitFor(client -> screen.getSession().getFrame().getQueries().get("stock").getStatus()
+            == QueryStatus.Success, 100);
+        context.runOnClient(client -> {
+            var stock = screen.getSession().getFrame().getQueries().get("stock");
+            require("24 crates".equals(text(stock.getData())), "Retry did not update the query result");
+            expectWidgets(screen, 0);
+        });
+    }
+
+    private static void switchesTabsWithArrowKeys(ClientGameTestContext context) {
+        var screen = context.computeOnClient(client -> {
+            var view = new OpenUIScreen();
+            view.getSession().load("""
+                root = Stack([Tabs([one, two])])
+                one = TabItem("one", "One", [Buttons([Button("First body")])])
+                two = TabItem("two", "Two", [Buttons([Button("Second body")])])
+                """);
+            client.gui.setScreen(view);
+            return view;
+        });
+        var first = context.computeOnClient(client -> {
+            expectWidgets(screen, 3);
+            widget(screen, Button.class, "First body");
+            return widget(screen, Button.class, "One");
+        });
+        var second = context.computeOnClient(client -> widget(screen, Button.class, "Two"));
+        click(context, screen, first);
+        context.getInput().pressKey(InputConstants.KEY_RIGHT);
+        context.runOnClient(client -> {
+            expectWidgets(screen, 3);
+            widget(screen, Button.class, "Second body");
+            require(screen.getFocused() == second && second.isFocused(), "The right arrow did not focus the next tab");
+        });
+        context.getInput().pressKey(InputConstants.KEY_LEFT);
+        context.runOnClient(client -> {
+            widget(screen, Button.class, "First body");
+            require(screen.getFocused() == first && first.isFocused(), "The left arrow did not return to the first tab");
+        });
     }
 
     private static void click(ClientGameTestContext context, OpenUIScreen screen, AbstractWidget widget) {

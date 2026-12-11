@@ -11,6 +11,62 @@ import kotlin.test.assertTrue
 
 internal class ToolLifecycleTest {
     @Test
+    fun identicalQueriesShareFetchAndCoalesceRetries() {
+        val calls = mutableListOf<CompletableFuture<OpenUIValue>>()
+        OpenUISession(tools = ToolProvider { _, _ ->
+            CompletableFuture<OpenUIValue>().also(calls::add)
+        }).use { session ->
+            session.load(
+                """
+                root = Stack([TextContent(a), TextContent(b)])
+                a = Query("read", {x: 1, y: 2}, "A")
+                b = Query("read", {y: 2, x: 1}, "B")
+                """.trimIndent(),
+            )
+            assertEquals(1, calls.size)
+            assertEquals("A", session.frame.queries.getValue("a").data.stringOrNull())
+            assertEquals("B", session.frame.queries.getValue("b").data.stringOrNull())
+            repeat(3) { assertTrue(session.retryQuery(if (it == 0) "a" else "b")) }
+            assertEquals(1, calls.size)
+            calls[0].complete(OpenUIValue.of("first"))
+            session.tick()
+            assertEquals(2, calls.size)
+            assertTrue(session.frame.queries.values.all { it.status == QueryStatus.Refetching })
+            calls[1].completeExceptionally(IllegalStateException("offline"))
+            session.tick()
+            assertEquals(listOf("a", "b"), session.frame.queries.values.map { it.error?.statementId })
+            assertTrue(session.retryQuery("b"))
+            calls[2].complete(OpenUIValue.of("last"))
+            session.tick()
+            assertEquals(3, calls.size)
+            assertTrue(session.frame.queries.values.all { it == QueryState(QueryStatus.Success, OpenUIValue.of("last")) })
+        }
+    }
+
+    @Test
+    fun changingOneSharedQueryKeepsTheOtherAndRejectsTheStaleResult() {
+        val calls = mutableListOf<CompletableFuture<OpenUIValue>>()
+        OpenUISession(tools = ToolProvider { _, _ ->
+            CompletableFuture<OpenUIValue>().also(calls::add)
+        }).use { session ->
+            session.load(
+                """
+                root = Stack([TextContent(a), TextContent(b)])
+                a = Query("read", {id: 1}, "A")
+                b = Query("read", {id: 1}, "B")
+                """.trimIndent(),
+            )
+            session.applyPatch("""a = Query("read", {id: 2}, "A")""")
+            assertEquals(2, calls.size)
+            calls[1].complete(OpenUIValue.of("new"))
+            calls[0].complete(OpenUIValue.of("old"))
+            session.tick()
+            assertEquals("new", session.frame.queries.getValue("a").data.stringOrNull())
+            assertEquals("old", session.frame.queries.getValue("b").data.stringOrNull())
+        }
+    }
+
+    @Test
     fun dependentQueryWaitsThroughFailureAndStartsAfterRetry() {
         val lookup = CompletableFuture<OpenUIValue>()
         val retry = CompletableFuture<OpenUIValue>()
@@ -60,6 +116,55 @@ internal class ToolLifecycleTest {
             assertEquals(QueryState(QueryStatus.Waiting, OpenUIValue.of("C")), session.frame.queries["c"])
         }
     }
+
+    @Test
+    fun labelPatchPreservesPendingPlanAndSuccessfulMutation() {
+        val result = CompletableFuture<OpenUIValue>()
+        val events = mutableListOf<ActionEvent>()
+        OpenUISession(tools = ToolProvider { _, _ -> result }, onAction = events::add).use { session ->
+            session.load(saveProgram)
+            val button = assertNotNull(session.frame.node("go"))
+            val plan = session.press(button.identity, "Save").toCompletableFuture()
+            session.applyPatch("""go = Button("Save now", plan)""")
+            assertFalse(plan.isDone)
+            assertEquals("loading", session.frame.node("status")?.element?.props?.get("text")?.stringOrNull())
+            result.complete(OpenUIValue.of("saved"))
+            session.tick()
+            assertTrue(plan.join())
+            assertEquals("Done", events.single().humanFriendlyMessage)
+            session.applyPatch("""go = Button("Save again", plan)""")
+            assertEquals("success", session.frame.node("status")?.element?.props?.get("text")?.stringOrNull())
+        }
+    }
+
+    @Test
+    fun replacingOrDeletingMutationStopsItsPendingPlan() {
+        for (patch in listOf("""save = Mutation("replacement", {})""", "save = null")) {
+            val result = CompletableFuture<OpenUIValue>()
+            val events = mutableListOf<ActionEvent>()
+            OpenUISession(tools = ToolProvider { _, _ -> result }, onAction = events::add).use { session ->
+                session.load(saveProgram)
+                val button = assertNotNull(session.frame.node("go"))
+                val plan = session.press(button.identity, "Save").toCompletableFuture()
+                session.applyPatch(patch)
+                assertTrue(plan.isDone)
+                assertFalse(plan.join())
+                result.complete(OpenUIValue.of("stale"))
+                session.tick()
+                val status = session.frame.node("status")?.element?.props?.get("text")?.stringOrNull()
+                assertTrue(status.isNullOrEmpty() || status == "idle")
+                assertTrue(events.isEmpty())
+            }
+        }
+    }
+
+    private val saveProgram = """
+        root = Stack([go, status])
+        go = Button("Save", plan)
+        plan = Action([@Run(save), @ToAssistant("Done")])
+        save = Mutation("save", {})
+        status = TextContent(save.status)
+    """.trimIndent()
 
     @Test
     fun mutationRunsOnceAndPlanContinuesWithResult() {

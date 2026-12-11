@@ -1,0 +1,2 @@
+root = Stack([CardHeader("Village warehouse"), TextContent("Stock: " + stock)])
+stock = Query("stock", {}, "Unknown")

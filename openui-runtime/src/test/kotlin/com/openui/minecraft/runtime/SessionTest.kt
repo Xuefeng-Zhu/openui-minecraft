@@ -20,6 +20,37 @@ internal class SessionTest {
     private val library = RuntimeLibrary.default()
 
     @Test
+    fun nativeButtonsGateStreamingAndValidateOnlyPrimarySubmissions() {
+        val events = mutableListOf<ActionEvent>()
+        OpenUISession(onAction = events::add).use { session ->
+            session.push(
+                """
+                root = Form("contact", Buttons([cancel, reset, submit]), [FormControl("Name", name)])
+                name = Input("name", "", "text", {required: true})
+                cancel = Button("Cancel", Action([@ToAssistant("Cancel")]), "secondary")
+                reset = Button("Reset", Action([@Reset(${'$'}draft)]))
+                submit = Button("Submit", Action([@ToAssistant("Submit")]))
+                ${'$'}draft = "original"
+                """.trimIndent(),
+            )
+            fun press(id: String) = session.press(assertNotNull(session.frame.node(id)).identity, id)
+                .toCompletableFuture().join()
+
+            assertFalse(press("cancel"))
+            assertTrue(events.isEmpty())
+            session.end()
+            val field = assertNotNull(session.frame.node("name")).identity
+            assertTrue(session.mountField(field, FieldSpec("Input")))
+            session.setState("\$draft", OpenUIValue.of("edited"))
+            assertTrue(press("cancel"))
+            assertTrue(press("reset"))
+            assertEquals("original", session.frame.state["\$draft"]?.stringOrNull())
+            assertFalse(press("submit"))
+            assertEquals(listOf("Cancel"), events.map { it.humanFriendlyMessage })
+        }
+    }
+
+    @Test
     fun partialStringsAndCallsRevealForwardRefsWithoutReplacingNodes() {
         OpenUISession(library).use { session ->
             session.push("root = Stack([heading, later])\nheading = TextContent(\"Hel")

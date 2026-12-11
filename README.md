@@ -6,13 +6,30 @@ OpenUI is a client-side Fabric mod that turns OpenUI Lang into native Minecraft 
 
 Use **Minecraft Java Edition 26.4** with Java 25. Install Fabric Loader 0.20.1 or newer for 26.4. Put the mod JAR, Fabric API 0.169.3+26.4 or newer for 26.4, and Fabric Language Kotlin 1.14.4+kotlin.2.5.0 or newer in the instance's `mods` directory.
 
-Join a world and open chat:
+Join a world and open chat.
 
 - `/openui demo` or **G** opens the dashboard. The key is rebindable under **Options → Controls → Key Binds → Miscellaneous**.
 - `/openui demo form` opens the supply request form. Try submitting with an empty destination, then fill it in and submit again.
-- `/openui demo dashboard 20` replays the dashboard at 20 characters per client tick. Both named demos accept 1–200 characters per tick and default to 10.
+- `/openui demo query` opens a local stock lookup that fails once. Select **Retry** to fetch the stock count.
+- `/openui demo dashboard 20` replays the dashboard at 20 characters per client tick. Each demo accepts 1–200 characters per tick and defaults to 10.
+- `/openui stream <url>` opens a live OpenUI Lang response from an HTTP or HTTPS endpoint.
 
 The status line identifies the bundled replays as offline. The dashboard pauses briefly on `Hel` and fills in forward-referenced content while streaming continues. Use the mouse wheel to scroll and Tab or Shift+Tab to move between controls.
+
+## Live HTTP input
+
+The client sends a GET request. For `text/event-stream`, each SSE event's `data` is a delta. Consecutive `data` lines in an event are joined with a newline. For line-delimited responses, the client reads each plain line as an OpenUI source line and adds a newline. Both formats accept JSON strings for exact deltas, including embedded newlines and partial words. EOF or a `[DONE]` marker completes the stream. Closing the screen cancels the read.
+
+An SSE endpoint can send this response.
+
+```text
+data: "root = Stack([greeting])\ngreeting = TextContent(\"Hel"
+
+data: "lo\")"
+
+data: [DONE]
+
+```
 
 ## Build and run from source
 
@@ -35,7 +52,7 @@ LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 SDL_VIDEODRIVER=x11 SDL_VIDEO_FORCE_EGL
   ./gradlew --no-daemon :fabric-mod:runClientGameTest
 ```
 
-The test task selects OpenGL in its isolated profile. SDL uses EGL to create Minecraft's sRGB window on Xvfb. Startup errors and failed assertions exit with a nonzero status without waiting for a dialog. The test opens both bundled replays from the title screen through the same opener as `/openui demo`. It checks the partial `Hel` greeting and the final dashboard, types into the form and checks the bound destination label, submits an empty destination to trigger validation, and sends a corrected request. It also streams a new sibling next to a focused input and checks widget identity, text, focus, and caret position.
+The test task selects OpenGL in its isolated profile. SDL uses EGL to create Minecraft's sRGB window on Xvfb. Startup errors and failed assertions exit with a nonzero status without waiting for a dialog. The test opens the bundled replays from the title screen through the same opener as `/openui demo`. It checks the partial `Hel` greeting and completed dashboard, form validation and submission, and input identity, text, focus, and caret across a streamed sibling. It also clicks Retry after a failed query and checks tab selection and focus with the arrow keys.
 
 The test writes PNGs to `fabric-mod/build/run/clientGameTest/screenshots/`. CI uploads them as the `minecraft-client-screenshots` artifact.
 
@@ -50,13 +67,15 @@ LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 SDL_VIDEODRIVER=x11 SDL_VIDEO_FORCE_EGL
 ## Implemented
 
 - Incremental evaluation, retained vanilla buttons and editors, vertical scrolling, and vanilla widget narration.
-- Native stacks, cards and headings, wrapped text, tags, separators, callouts, forms, tables, and lists. The dashboard includes a Minecraft-specific `ProgressBar` component.
+- Native stacks, cards and headings, wrapped text, tags, separators, callouts, forms, tables, lists, and tabs. Focus a tab header and use the left or right arrow to switch tabs. The dashboard includes a Minecraft-specific `ProgressBar` component.
 - Single-line and multiline edits, cycling selects, checkbox and switch groups, two-way bindings, and form validation. The demo displays assistant and custom actions in local chat and asks for confirmation before opening HTTP(S) links.
-- Registry placeholders for unsupported catalog components.
+- Buttons become active when streaming ends. Primary submission actions validate their form. Secondary actions and local resets can run with empty required fields.
+- Shared query requests, visible loading and retry, and patch reconciliation for mutation results and pending actions.
+- The default system prompt advertises the Minecraft renderer's components and child descriptors. Other catalog components, including charts, still parse and can show placeholder labels.
 
-## In progress
+## Test coverage
 
-Live model streaming, native graphics for the rest of the component catalog, and query-loading and retry controls.
+The standalone check runs the OpenUI 1.0 fixtures and the JVM tests. The optional **JavaScript oracle** workflow uses `@openuidev/lang-core@1.3.0` and `@openuidev/react-ui@0.20.3`. It requires all four differential tests to pass, including a comparison of 30,000 stream prefixes.
 
 ## Embed the renderer
 
@@ -78,4 +97,4 @@ session.end()
 
 Schedule asynchronous chunks on the client thread and stop feeding them when the screen closes. The screen ticks the session and closes it when removed.
 
-Verified: conformance L1 59/59 and L2 12/12, runtime and Fabric unit tests, and the Fabric client game test (dashboard streaming, form binding/validation/submit, retained widgets) in a real Minecraft client under Xvfb. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream MIT notices.
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream MIT notices.
