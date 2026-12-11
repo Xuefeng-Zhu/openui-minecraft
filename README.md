@@ -23,7 +23,29 @@ Set `JAVA_HOME` to a Java 25 JDK and put its `bin` directory on `PATH`. Run from
 ./gradlew :fabric-mod:runClient
 ```
 
-The installable JAR is `fabric-mod/build/libs/fabric-mod-0.1.0.jar`. Loom's development client uses an offline dev profile. Run `./gradlew check :fabric-mod:build` for the JVM tests and the mod build.
+The installable JAR is `fabric-mod/build/libs/fabric-mod-0.1.0.jar`. Loom's development client uses an offline dev profile. Run `./gradlew --no-daemon check :fabric-mod:build` for the JVM tests and the mod build.
+
+## Client game tests
+
+On Linux, install Xvfb, xauth, and the Mesa OpenGL libraries. From the repository root, run the Fabric client game test with Java 25.
+
+```sh
+LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 xvfb-run -a -s '-screen 0 1280x720x24' \
+  ./gradlew --no-daemon :fabric-mod:runClientGameTest
+```
+
+The test run uses an isolated profile configured for OpenGL. It opens both bundled replays from the title screen through the same opener as `/openui demo`. It checks the partial `Hel` greeting and the final dashboard, types into the form and checks the bound destination label, submits an empty destination to trigger validation, and sends a corrected request. It also streams a new sibling next to a focused input and checks widget identity, text, focus, and caret position.
+
+The test writes PNGs to `fabric-mod/build/run/clientGameTest/screenshots/`. CI uploads them as the `minecraft-client-screenshots` artifact.
+
+For a manual headless launch on a fresh development profile, set the 26.4 OpenGL option before starting the client.
+
+```sh
+mkdir -p fabric-mod/run
+printf '%s\n' 'preferredGraphicsBackend:"opengl"' > fabric-mod/run/options.txt
+LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 xvfb-run -a -s '-screen 0 1280x720x24' \
+  ./gradlew --no-daemon :fabric-mod:runClient
+```
 
 ## Implemented
 
@@ -34,7 +56,7 @@ The installable JAR is `fabric-mod/build/libs/fabric-mod-0.1.0.jar`. Loom's deve
 
 ## In progress
 
-Live model streaming, native graphics for the rest of the component catalog, query-loading and retry controls, and client game tests for the interactive demo and screenshots.
+Live model streaming, native graphics for the rest of the component catalog, and query-loading and retry controls.
 
 ## Embed the renderer
 
