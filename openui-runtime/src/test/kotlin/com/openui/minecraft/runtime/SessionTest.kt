@@ -1,5 +1,6 @@
 package com.openui.minecraft.runtime
 
+import com.openui.lang.OpenUIActionPlanValue
 import com.openui.lang.OpenUIArray
 import com.openui.lang.OpenUIErrorCode
 import com.openui.lang.OpenUIObject
@@ -9,6 +10,7 @@ import java.util.concurrent.CompletableFuture
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -35,6 +37,24 @@ internal class SessionTest {
             session.push("\")")
             session.end()
             assertSame(later.identity, session.frame.node("later")?.identity)
+        }
+    }
+
+    @Test
+    fun plainActionListIsPreservedWithoutDispatchingItsSteps() {
+        val events = mutableListOf<ActionEvent>()
+        OpenUISession(library, onAction = events::add).use { session ->
+            session.push("\$saved = false\nroot = Stack([save])\nsave = Button(\"Save\", [@Set(\$saved, true), @ToAss")
+            session.push("istant(\"Saved\")])")
+            session.end()
+
+            val save = assertNotNull(session.frame.node("save"))
+            val actions = assertIs<OpenUIArray>(save.element.props["action"])
+            assertEquals(listOf(1, 1), actions.items.map { assertIs<OpenUIActionPlanValue>(it).steps.size })
+            assertTrue(session.frame.errors.isEmpty())
+            assertFalse(session.press(save.identity, "Save").toCompletableFuture().join())
+            assertEquals(OpenUIValue.of(false), session.frame.state["\$saved"])
+            assertTrue(events.isEmpty())
         }
     }
 
