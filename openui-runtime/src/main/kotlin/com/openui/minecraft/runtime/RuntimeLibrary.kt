@@ -1,0 +1,87 @@
+package com.openui.minecraft.runtime
+
+import com.openui.lang.Library
+import com.openui.lang.OpenUIArray
+import com.openui.lang.OpenUIFunctionImpl
+import com.openui.lang.OpenUIObject
+import com.openui.lang.OpenUIValue
+import com.openui.lang.get
+
+/**
+ * A component's prompt signature and ordered JSON Schema definition. A form component may name the
+ * prop that scopes fields and button actions in its descendants.
+ */
+public data class ComponentSpec(
+    public val name: String,
+    public val signature: String,
+    public val description: String,
+    public val schema: OpenUIObject,
+    public val formNameProp: String? = null,
+)
+
+/** The active LibrarySpec, shared by the parser and the system-prompt generator. */
+public class RuntimeLibrary private constructor(
+    public val spec: OpenUIObject,
+    private val functions: Map<String, OpenUIFunctionImpl>,
+    internal val formNameProps: Map<String, String>,
+) {
+    internal val parser: Library = Library.fromSpec(spec, functions)
+
+    /** Returns a new library with [component] registered. Existing sessions keep their library. */
+    public fun withComponent(component: ComponentSpec): RuntimeLibrary {
+        val name = component.name
+        require(name.matches(Regex("[A-Z][A-Za-z0-9_]*"))) { "Invalid component name: $name" }
+        require(name !in setOf("Action", "Query", "Mutation")) { "Reserved name: $name" }
+        val schema = spec["schema"] as? OpenUIObject ?: OpenUIObject.Empty
+        val definitions = schema["\$defs"] as? OpenUIObject ?: OpenUIObject.Empty
+        val components = spec["components"] as? OpenUIObject ?: OpenUIObject.Empty
+        require(components[name] == null && definitions[name] == null) { "Component already defined: $name" }
+
+        val properties = schema["properties"] as? OpenUIObject ?: OpenUIObject.Empty
+        val updatedSchema = schema.with(
+            "\$defs" to definitions.with(name to component.schema),
+            "properties" to properties.with(name to OpenUIObject.of("\$ref" to OpenUIValue.of("#/\$defs/$name"))),
+        )
+        val entry = OpenUIObject.of(
+            "signature" to OpenUIValue.of(component.signature),
+            "description" to OpenUIValue.of(component.description),
+        )
+        val formProps = component.formNameProp?.let { formNameProps + (name to it) } ?: formNameProps
+        return RuntimeLibrary(spec.with("components" to components.with(name to entry), "schema" to updatedSchema), functions, formProps)
+    }
+
+    /** The positional names of an action's arguments. */
+    public fun actionParameters(name: String): List<String> =
+        (spec["schema"]?.get("actions")?.get(name)?.get("params")?.get("properties") as? OpenUIObject)?.keys.orEmpty()
+
+    /** Generates instructions from this exact library and the supplied options. */
+    public fun systemPrompt(options: PromptOptions = PromptOptions()): String = generatePrompt(spec, options)
+
+    public companion object {
+        private val bundled: RuntimeLibrary by lazy {
+            val json = checkNotNull(RuntimeLibrary::class.java.getResourceAsStream("openui-library.json"))
+                .bufferedReader().use { it.readText() }
+            fromJson(json)
+        }
+
+        /** Loads the 82 default library components and the two chat follow-up components. */
+        public fun default(): RuntimeLibrary = bundled
+
+        /** Compiles an exported LibrarySpec, with optional implementations of its custom functions. */
+        public fun fromJson(json: String, functions: Map<String, OpenUIFunctionImpl> = emptyMap()): RuntimeLibrary {
+            val spec = OpenUIValue.fromJson(json) as? OpenUIObject ?: error("LibrarySpec must be an object")
+            return RuntimeLibrary(spec, functions.toMap(), mapOf("Form" to "name"))
+        }
+    }
+}
+
+internal fun OpenUIObject.with(vararg updated: Pair<String, OpenUIValue>): OpenUIObject =
+    OpenUIObject(keys.map { it to get(it)!! } + updated)
+
+internal fun OpenUIValue?.asObject(): OpenUIObject = (this as? OpenUIObject) ?: OpenUIObject.Empty
+
+internal fun OpenUIValue?.asItems(): List<OpenUIValue> = (this as? OpenUIArray)?.items.orEmpty()
+
+internal fun OpenUIValue?.text(): String? = this?.stringOrNull()
+
+internal fun OpenUIValue?.orNullValue(): OpenUIValue = this ?: OpenUIValue.NULL

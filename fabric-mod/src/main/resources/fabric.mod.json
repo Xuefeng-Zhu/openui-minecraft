@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "openui",
+  "version": "${version}",
+  "name": "OpenUI",
+  "description": "OpenUI Lang sessions for Minecraft Java Edition.",
+  "environment": "client",
+  "entrypoints": {
+    "main": [
+      { "adapter": "kotlin", "value": "com.openui.minecraft.fabric.OpenUIMod" }
+    ],
+    "client": [
+      { "adapter": "kotlin", "value": "com.openui.minecraft.fabric.OpenUIClient" }
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=${loader}",
+    "minecraft": "${minecraft}",
+    "java": ">=${java}",
+    "fabric-api": ">=${fabricApi}",
+    "fabric-language-kotlin": ">=${fabricKotlin}"
+  }
+}

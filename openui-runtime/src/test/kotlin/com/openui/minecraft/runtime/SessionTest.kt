@@ -1,0 +1,160 @@
+package com.openui.minecraft.runtime
+
+import com.openui.lang.OpenUIArray
+import com.openui.lang.OpenUIErrorCode
+import com.openui.lang.OpenUIObject
+import com.openui.lang.OpenUIValue
+import com.openui.lang.get
+import java.util.concurrent.CompletableFuture
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+internal class SessionTest {
+    private val library = RuntimeLibrary.default()
+
+    @Test
+    fun partialStringsAndCallsRevealForwardRefsWithoutReplacingNodes() {
+        OpenUISession(library).use { session ->
+            session.push("root = Stack([heading, later])\nheading = TextContent(\"Hel")
+            val root = assertNotNull(session.frame.node("root"))
+            val heading = assertNotNull(session.frame.node("heading"))
+            assertEquals("Hel", heading.element.props["text"]?.stringOrNull())
+            assertEquals(1, (root.element.props["children"] as OpenUIArray).size)
+            assertNull(session.frame.node("later"))
+
+            session.push("lo\")\nlater = TextContent(\"World")
+            assertSame(root.identity, session.frame.node("root")?.identity)
+            assertSame(heading.identity, session.frame.node("heading")?.identity)
+            val later = assertNotNull(session.frame.node("later"))
+            assertEquals("Hello", session.frame.node("heading")?.element?.props?.get("text")?.stringOrNull())
+            session.push("\")")
+            session.end()
+            assertSame(later.identity, session.frame.node("later")?.identity)
+        }
+    }
+
+    @Test
+    fun partialDefaultsUpdateUnlessTheUserWroteTheState() {
+        val prefix = "root = Stack([TextContent(\$note)])\n\$note = \"par"
+        val tail = "tial\""
+        OpenUISession(library).use { session ->
+            session.push(prefix)
+            assertEquals(OpenUIValue.of("par"), session.frame.state["\$note"])
+            session.push(tail)
+            session.end()
+            assertEquals(OpenUIValue.of("partial"), session.frame.state["\$note"])
+        }
+        OpenUISession(library).use { session ->
+            session.push(prefix)
+            session.setState("\$note", OpenUIValue.of("typed"))
+            session.push(tail)
+            session.end()
+            assertEquals(OpenUIValue.of("typed"), session.frame.state["\$note"])
+            assertEquals(OpenUIValue.of("partial"), session.frame.stateDefaults["\$note"])
+        }
+    }
+
+    @Test
+    fun markerChunksKeepOnlyTheLastContentSection() {
+        OpenUISession(library).use { session ->
+            session.push("]]")
+            session.push(">openui:content?library=default\nroot = Stack([old])\nold = TextContent(\"old")
+            assertNotNull(session.frame.node("old"))
+            session.push("]]>openui:content")
+            assertNotNull(session.frame.node("old"))
+            session.push("\nroot = Stack([fresh])\nfresh = TextContent(\"new\")\n]]>openui:context\nold = TextContent(\"hidden\")\n")
+            session.push("]]>openui:end")
+            session.end()
+            assertNull(session.frame.node("old"))
+            assertNotNull(session.frame.node("fresh"))
+            assertTrue(session.frame.orphans.isEmpty())
+        }
+    }
+
+    @Test
+    fun patchKeepsUserStateAndExistingIdentity() {
+        OpenUISession(library).use { session ->
+            session.load("\$note = \"before\"\nroot = Stack([title])\ntitle = TextContent(\$note)")
+            val title = assertNotNull(session.frame.node("title"))
+            session.setState("\$note", OpenUIValue.of("typed"))
+            session.applyPatch("\$note = \"new default\"\ntitle = TextContent(\$note + \"!\")")
+            assertEquals(OpenUIValue.of("typed!"), session.frame.node("title")?.element?.props?.get("text"))
+            assertSame(title.identity, session.frame.node("title")?.identity)
+        }
+    }
+
+    @Test
+    fun queryErrorsKeepDefaultsAndRetryClearsDiagnostics() {
+        val calls = mutableListOf<CompletableFuture<OpenUIValue>>()
+        val errors = mutableListOf<List<OpenUIErrorCode>>()
+        OpenUISession(
+            library,
+            tools = ToolProvider { _, _ -> CompletableFuture<OpenUIValue>().also(calls::add) },
+            onErrors = { errors += it.map { diagnostic -> diagnostic.code } },
+        ).use { session ->
+            session.push("root = Stack([TextContent(data.value)])\ndata = Query(\"one\", {}, {value: \"default\"})")
+            assertTrue(calls.isEmpty())
+            session.end()
+            assertEquals(QueryStatus.Loading, session.frame.queries["data"]?.status)
+            calls.single().completeExceptionally(IllegalStateException("offline"))
+            session.tick()
+            assertEquals(QueryStatus.Error, session.frame.queries["data"]?.status)
+            assertEquals(OpenUIValue.of("default"), session.frame.queries["data"]?.data?.get("value"))
+            assertEquals(listOf(OpenUIErrorCode.ToolError), errors.single())
+            session.tick()
+            assertEquals(1, calls.size)
+            assertTrue(session.retryQuery("data"))
+            calls.last().complete(OpenUIObject.of("value" to OpenUIValue.of("ready")))
+            session.tick()
+            assertEquals(QueryStatus.Success, session.frame.queries["data"]?.status)
+            assertEquals(OpenUIValue.of("ready"), session.frame.queries["data"]?.data?.get("value"))
+            assertTrue(errors.last().isEmpty())
+        }
+    }
+
+    @Test
+    fun staleQueryResultsCannotReplaceCurrentResults() {
+        val calls = mutableListOf<CompletableFuture<OpenUIValue>>()
+        OpenUISession(library, tools = ToolProvider { _, _ -> CompletableFuture<OpenUIValue>().also(calls::add) }).use { session ->
+            session.load("\$filter = \"old\"\nroot = Stack([TextContent(data.value)])\ndata = Query(\"get\", {filter: \$filter}, {})")
+            session.setState("\$filter", OpenUIValue.of("new"))
+            assertEquals(2, calls.size)
+            val fresh = OpenUIValue.from(mapOf("value" to "new"))
+            calls[1].complete(fresh)
+            calls[0].complete(OpenUIValue.from(mapOf("value" to "old")))
+            session.tick()
+            assertEquals(fresh, session.frame.queries["data"]?.data)
+        }
+    }
+
+    @Test
+    fun untouchedRequiredFieldBlocksSubmitUntilFilled() {
+        val events = mutableListOf<ActionEvent>()
+        OpenUISession(library, onAction = events::add).use { session ->
+            session.load(
+                """
+                root = Stack([contact])
+                contact = Form("contact", Buttons([send]), [FormControl("Name", name)])
+                name = Input("name", null, null, {required: true})
+                send = Button("Send")
+                """.trimIndent(),
+            )
+            val name = assertNotNull(session.frame.node("name")).identity
+            val send = assertNotNull(session.frame.node("send")).identity
+            val field = FieldSpec("input")
+            session.mountField(name, field)
+            assertFalse(session.press(send, "Send").toCompletableFuture().join())
+            assertNotNull(session.frame.fieldErrors[name])
+            session.editField(name, field, OpenUIValue.of("Steve"))
+            assertTrue(session.press(send, "Send").toCompletableFuture().join())
+            assertEquals("contact", events.single().formName)
+            assertEquals(OpenUIValue.of("Steve"), events.single().formState["contact"]?.get("name")?.get("value"))
+            assertNull(session.frame.fieldErrors[name])
+        }
+    }
+}

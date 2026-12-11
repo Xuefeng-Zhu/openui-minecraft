@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "openui-minecraft"
-include("openui-lang", "openui-runtime", "conformance")
+include("openui-lang", "openui-runtime", "conformance", "fabric-mod")
