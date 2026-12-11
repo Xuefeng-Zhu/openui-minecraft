@@ -6,11 +6,12 @@ import com.openui.minecraft.runtime.ComponentSpec
 import com.openui.minecraft.runtime.OpenUISession
 import com.openui.minecraft.runtime.RuntimeLibrary
 
-internal enum class Demo(val commandName: String) {
+/** Bundled offline replays that the client can open without a world. */
+public enum class Demo(public val commandName: String) {
     DASHBOARD("dashboard"),
     FORM("form");
 
-    fun source(): String = checkNotNull(javaClass.getResource("/assets/openui/demos/$commandName.oui"))
+    internal fun source(): String = checkNotNull(javaClass.getResource("/assets/openui/demos/$commandName.oui"))
         .readText(Charsets.UTF_8)
 }
 

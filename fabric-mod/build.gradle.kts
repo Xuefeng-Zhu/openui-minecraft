@@ -45,3 +45,20 @@ tasks.processResources {
 tasks.test {
     useJUnitPlatform()
 }
+
+fabricApi.configureTests {
+    createSourceSet = true
+    modId = "openui-client-test"
+    enableGameTests = false
+    enableClientGameTests = true
+}
+
+val clientTestOptions = layout.buildDirectory.file("run/clientGameTest/options.txt")
+tasks.named("runClientGameTest") {
+    doFirst {
+        // Loom clears the test run directory before each run.
+        val options = clientTestOptions.get().asFile
+        options.parentFile.mkdirs()
+        options.writeText("preferredGraphicsBackend:\"opengl\"\n")
+    }
+}

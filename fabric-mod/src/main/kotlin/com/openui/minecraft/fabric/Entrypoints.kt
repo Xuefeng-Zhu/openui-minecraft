@@ -47,7 +47,7 @@ public object OpenUIClient : ClientModInitializer {
             }
             requestedDemo?.let { (demo, rate) ->
                 requestedDemo = null
-                open(client, demo, rate)
+                openDemo(client, demo, rate)
             }
         }
     }
@@ -57,12 +57,15 @@ public object OpenUIClient : ClientModInitializer {
         return 1
     }
 
-    private fun open(client: Minecraft, demo: Demo, rate: Int) {
-        val replay = DemoReplay(demo.source(), rate)
+    /** Opens the bundled replay on the client thread. A world is optional. */
+    public fun openDemo(client: Minecraft, demo: Demo, charsPerTick: Int): OpenUIScreen {
+        require(charsPerTick in 1..200)
+        val replay = DemoReplay(demo.source(), charsPerTick)
         lateinit var screen: OpenUIScreen
         val session = OpenUISession(demoLibrary, onAction = { handleAction(client, screen, it) })
         screen = OpenUIScreen(session, onTick = replay::tick, status = replay::status)
         client.gui.setScreen(screen)
+        return screen
     }
 
     private fun handleAction(client: Minecraft, screen: OpenUIScreen, event: ActionEvent) {
