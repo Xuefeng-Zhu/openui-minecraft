@@ -30,6 +30,7 @@ public class OpenUISession(
     private val onAction: (ActionEvent) -> Unit = {},
     private val onErrors: (List<OpenUIError>) -> Unit = {},
 ) : AutoCloseable {
+    private val frameListeners = LinkedHashSet<(RenderFrame) -> Unit>()
     private var store = Store().apply { initialize(OpenUIObject.Empty, persistedState) }
     private var text = StringBuilder()
     private var parser = library.parser.stream()
@@ -59,6 +60,15 @@ public class OpenUISession(
         emptyMap(), emptyMap(), emptyMap(), emptyMap(),
     )
         private set
+
+    /** Listens for subsequent frames on the owner thread. Read [frame] for the current snapshot. */
+    public fun subscribe(listener: (RenderFrame) -> Unit): AutoCloseable {
+        ensureOpen()
+        // A distinct registration allows the same callback to subscribe more than once.
+        val registration: (RenderFrame) -> Unit = { listener(it) }
+        frameListeners += registration
+        return AutoCloseable { frameListeners.remove(registration) }
+    }
 
     /** Appends a chunk, starting a fresh program if the previous stream ended. */
     public fun push(chunk: String): RenderFrame {
@@ -225,6 +235,7 @@ public class OpenUISession(
     override fun close() {
         if (closed) return
         closed = true
+        frameListeners.clear()
         invalidateMutations()
         queries.clear()
         work.clear()
@@ -322,6 +333,7 @@ public class OpenUISession(
         )
         if (!streaming) emitErrors(errors)
         onFrame(frame)
+        frameListeners.toList().forEach { it(frame) }
         return frame
     }
 

@@ -8,5 +8,6 @@ build/
 run/
 out/
 *.log
+docs/screenshots/*.png
 
 .kotlin/

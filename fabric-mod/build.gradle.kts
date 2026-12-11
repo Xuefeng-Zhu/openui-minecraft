@@ -22,6 +22,9 @@ dependencies {
     implementation(project(":openui-runtime"))
     include(project(":openui-runtime"))
     include(project(":openui-lang"))
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 tasks.processResources {
@@ -37,4 +40,21 @@ tasks.processResources {
     filesMatching("fabric.mod.json") {
         expand(metadata)
     }
+}
+
+tasks.test {
+    useJUnitPlatform()
+}
+
+fabricApi.configureTests {
+    createSourceSet = true
+    modId = "openui-client-test"
+    enableGameTests = false
+    enableClientGameTests = true
+}
+
+loom.runs.named("clientGameTest") {
+    programArguments.addAll("--graphicsBackend", "opengl")
+    // Fabric Loader otherwise waits for its crash dialog to be dismissed under Xvfb.
+    systemProperties.put("fabric.noGui", "true")
 }

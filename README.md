@@ -1,73 +1,81 @@
-# openui-minecraft
+# OpenUI for Minecraft
 
-Render [OpenUI Lang](https://github.com/thesysdev/openui) as native Minecraft Java Edition UI while an LLM answer streams. Built as a Fabric mod for the [Burn The Chat](https://www.burnthechat.com/) buildathon, Renderer track.
+OpenUI is a client-side Fabric mod that turns OpenUI Lang into native Minecraft screens. An `OpenUISession` evaluates each chunk as it arrives. The screen lays out the current tree and keeps existing controls in place while more content streams in.
 
-> **Status: early development.** The language runtime and conformance suite are done. The in-game renderer and live LLM streaming are in progress. See [Implemented](#implemented) and [In progress](#in-progress).
+## Try it
 
-## Why Fabric
+Use **Minecraft Java Edition 26.4** with Java 25. Install Fabric Loader 0.20.1 or newer for 26.4. Put the mod JAR, Fabric API 0.169.3+26.4 or newer for 26.4, and Fabric Language Kotlin 1.14.4+kotlin.2.5.0 or newer in the instance's `mods` directory.
 
-Bedrock's script forms are three fixed modal dialogs. They can't nest, can't show tables or charts, and can't be updated in place once shown, so incremental streaming is impossible. A Fabric client mod gets full Screens and custom widgets, can read an SSE stream on the JVM, and can be tested in a real client with Fabric's client game test API.
+Join a world and open chat:
+
+- `/openui demo` or **G** opens the dashboard. The key is rebindable under **Options → Controls → Key Binds → Miscellaneous**.
+- `/openui demo form` opens the supply request form. Try submitting with an empty destination, then fill it in and submit again.
+- `/openui demo dashboard 20` replays the dashboard at 20 characters per client tick. Both named demos accept 1–200 characters per tick and default to 10.
+
+The status line identifies the bundled replays as offline. The dashboard pauses briefly on `Hel` and fills in forward-referenced content while streaming continues. Use the mouse wheel to scroll and Tab or Shift+Tab to move between controls.
+
+## Build and run from source
+
+Set `JAVA_HOME` to a Java 25 JDK and put its `bin` directory on `PATH`. Run from the repository root:
+
+```sh
+./gradlew :fabric-mod:build
+./gradlew :fabric-mod:runClient
+```
+
+The installable JAR is `fabric-mod/build/libs/fabric-mod-0.1.0.jar`. Loom's development client uses an offline dev profile. Run `./gradlew --no-daemon check :fabric-mod:build` for the JVM tests and the mod build.
+
+## Client game tests
+
+On Linux, install Xvfb, xauth, and Mesa's EGL and OpenGL libraries. On Debian or Ubuntu, install `xvfb xauth libegl1 libegl-mesa0 libgl1-mesa-dri libglx-mesa0`. From the repository root, run the Fabric client game test with Java 25.
+
+```sh
+LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 SDL_VIDEODRIVER=x11 SDL_VIDEO_FORCE_EGL=1 \
+  timeout 600 xvfb-run -a -s '-screen 0 1280x720x24' \
+  ./gradlew --no-daemon :fabric-mod:runClientGameTest
+```
+
+The test task selects OpenGL in its isolated profile. SDL uses EGL to create Minecraft's sRGB window on Xvfb. Startup errors and failed assertions exit with a nonzero status without waiting for a dialog. The test opens both bundled replays from the title screen through the same opener as `/openui demo`. It checks the partial `Hel` greeting and the final dashboard, types into the form and checks the bound destination label, submits an empty destination to trigger validation, and sends a corrected request. It also streams a new sibling next to a focused input and checks widget identity, text, focus, and caret position.
+
+The test writes PNGs to `fabric-mod/build/run/clientGameTest/screenshots/`. CI uploads them as the `minecraft-client-screenshots` artifact.
+
+For a manual headless launch, pass Minecraft's graphics backend argument to the development client.
+
+```sh
+LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 SDL_VIDEODRIVER=x11 SDL_VIDEO_FORCE_EGL=1 \
+  timeout 600 xvfb-run -a -s '-screen 0 1280x720x24' \
+  ./gradlew --no-daemon :fabric-mod:runClient --args='--graphicsBackend opengl'
+```
 
 ## Implemented
 
-- **Language core** (`:openui-lang`): the official OpenUI Lang for Kotlin parser, evaluator, state store, validation and statement merge, vendored unchanged from upstream.
-- **Minecraft-free runtime** (`:openui-runtime`, `OpenUISession`):
-  - streaming `push(chunk)` / `end()` with pending references omitted (§4.5) and stable node identity across chunks and edits
-  - reactive state and bindings; built-in actions (`@ToAssistant`, `@OpenUrl`, `@Set`, `@Reset`, `@Run`) and custom actions
-  - forms with the nine validation rules
-  - queries and mutations through a pluggable `ToolProvider`, with loading, error and retry state
-  - live editing / patching (§7) that keeps user-entered state
-  - parser diagnostics with the spec's error codes
-  - a system prompt generated from the active library, and an API for registering custom components
-  - the bundled default library (82 components plus `FollowUpBlock` / `FollowUpItem`)
-- **Conformance** (`:conformance`): every OpenUI 1.0 fixture under JUnit 5, streamed and batch.
-
-| Suite | Result |
-| --- | --- |
-| OpenUI 1.0 level 1 | 59/59 |
-| OpenUI 1.0 level 2 (headless interactions) | 12/12 |
-| Runtime unit tests | 14 passed |
-| Vendored language tests | 14 passed, 4 Node parity tests skipped (need built `lang-core`) |
-
-- **Fabric mod skeleton** (`:fabric-mod`): mod id `openui`, entrypoints and an empty `OpenUIScreen`. It builds and nests the runtime JARs, but renders nothing yet.
+- Incremental evaluation, retained vanilla buttons and editors, vertical scrolling, and vanilla widget narration.
+- Native stacks, cards and headings, wrapped text, tags, separators, callouts, forms, tables, and lists. The dashboard includes a Minecraft-specific `ProgressBar` component.
+- Single-line and multiline edits, cycling selects, checkbox and switch groups, two-way bindings, and form validation. The demo displays assistant and custom actions in local chat and asks for confirmation before opening HTTP(S) links.
+- Registry placeholders for unsupported catalog components.
 
 ## In progress
 
-- Native renderer: component families mapped to Screens and widgets, focus and scroll kept while streaming, theming, keyboard navigation and narration, query error and retry UI.
-- Client game tests with real screenshots under Xvfb.
-- In-game streaming from an OpenAI-compatible endpoint (an `/openui ask` command), tool provider for game data, diagnostics overlay.
-- A gap review against the official React, Swift and Kotlin renderers.
+Live model streaming, native graphics for the rest of the component catalog, and query-loading and retry controls.
 
-Nothing has been run in a real game client yet.
+## Embed the renderer
 
-## Build
+Create the session and screen on the Minecraft client thread. Register a renderer by component type. The renderer reads evaluated props from its context and returns a measured layout. For a new OpenUI Lang component type, also call `RuntimeLibrary.withComponent(ComponentSpec(...))` and pass the resulting library into the session.
 
-Requires JDK 25 (Minecraft 26.4 targets Java 25).
+```kotlin
+val renderers = MinecraftRendererRegistry.defaults()
+    .register("TextContent") { context ->
+        context.text(context.prop("text")?.stringOrNull().orEmpty(), bold = true)
+    }
+val session = OpenUISession(onAction = { event -> /* handle event in your mod */ })
+val screen = OpenUIScreen(session, registry = renderers)
+Minecraft.getInstance().gui.setScreen(screen)
 
-```sh
-./gradlew check            # language tests, runtime tests, conformance
-./gradlew :fabric-mod:build
+session.push("""root = Stack([TextContent("Hel""")
+session.push("""lo")])""")
+session.end()
 ```
 
-| Dependency | Version |
-| --- | --- |
-| Minecraft Java Edition | 26.4 |
-| Fabric Loader | 0.20.1 |
-| Fabric API | 0.169.3+26.4 |
-| Fabric Language Kotlin | 1.14.4+kotlin.2.5.0 |
-| Fabric Loom | 1.19.7 |
-| Kotlin | 2.5.0 |
-| Gradle | 9.8.0 |
+Schedule asynchronous chunks on the client thread and stop feeding them when the screen closes. The screen ticks the session and closes it when removed.
 
-## Layout
-
-```text
-openui-lang/      vendored OpenUI Lang for Kotlin (upstream, MIT)
-openui-runtime/   OpenUISession, forms, actions, queries, prompt, library
-conformance/      OpenUI 1.0 fixtures, level 1 and level 2 runners
-fabric-mod/       the Fabric client mod
-```
-
-## Notices
-
-Third-party material and its licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Verified: conformance L1 59/59 and L2 12/12, runtime and Fabric unit tests, and the Fabric client game test (dashboard streaming, form binding/validation/submit, retained widgets) in a real Minecraft client under Xvfb. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream MIT notices.
