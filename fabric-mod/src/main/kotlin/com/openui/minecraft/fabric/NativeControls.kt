@@ -57,7 +57,7 @@ internal fun textField(context: MinecraftRenderContext): MinecraftLayout = with(
             owner.editField(id, spec, OpenUIValue.of(new))
         }
     }
-    widget(height, {
+    val editor = widget(height, {
         if (multiline) {
             MultiLineEditBox.builder().setPlaceholder(Component.literal(placeholder))
                 .setTextColor(theme.text).build(font, width, height, label).apply {
@@ -93,6 +93,8 @@ internal fun textField(context: MinecraftRenderContext): MinecraftLayout = with(
             is MultiLineEditBox -> if (widget.value != value) widget.setValue(value)
         }
     }
+    // Vanilla draws the multiline character counter below the editor's bounds.
+    if (multiline) column(editor, MinecraftLayout(font.lineHeight + 4), gap = 0) else editor
 }
 
 private fun RenderNode.options(): List<Pair<String, String>> = children.mapNotNull { item ->

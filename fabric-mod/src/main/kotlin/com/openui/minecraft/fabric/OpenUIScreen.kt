@@ -73,7 +73,7 @@ public class OpenUIScreen(
     override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         flushFrame()
         graphics.centeredText(font, title, width / 2, 11, theme.text)
-        graphics.fill(left, top - 2, left + contentWidth, top - 1, theme.border)
+        graphics.fill(left, top - 5, left + contentWidth, top - 4, theme.border)
         graphics.enableScissor(left, top, left + contentWidth, bottom)
         try {
             layout?.let { paint(it, graphics, left, top - scroll) }

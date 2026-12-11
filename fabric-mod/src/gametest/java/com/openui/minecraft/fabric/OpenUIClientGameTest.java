@@ -23,7 +23,7 @@ public final class OpenUIClientGameTest implements FabricClientGameTest {
     }
 
     private static void dashboard(ClientGameTestContext context) {
-        var screen = context.computeOnClient(client -> OpenUIClient.INSTANCE.openDemo(client, Demo.DASHBOARD, 20));
+        var screen = context.computeOnClient(client -> OpenUIClient.INSTANCE.openDemo(client, Demo.DASHBOARD, 200));
         context.waitFor(client -> {
             var frame = screen.getSession().getFrame();
             return frame.getStreaming() && "Hel".equals(streamedText(frame));
@@ -55,18 +55,18 @@ public final class OpenUIClientGameTest implements FabricClientGameTest {
         });
         var send = context.computeOnClient(client -> widget(screen, Button.class, "Send request"));
         var input = context.getInput();
+        var initialDestination = "North";
         click(context, screen, destination);
-        input.typeChars("North");
+        input.typeChars(initialDestination);
         context.runOnClient(client -> {
-            require("North".equals(destination.getValue()), "Typing did not update the native input");
-            expectBoundDestination(screen, "North");
+            require(initialDestination.equals(destination.getValue()), "Typing did not update the native input");
+            expectBoundDestination(screen, initialDestination);
         });
         context.takeScreenshot("form-bound");
 
-        input.holdControl();
-        input.pressKey(InputConstants.KEY_A);
-        input.releaseControl();
-        input.pressKey(InputConstants.KEY_BACKSPACE);
+        for (int i = 0; i < initialDestination.length(); i++) {
+            input.pressKey(InputConstants.KEY_BACKSPACE);
+        }
         click(context, screen, send);
         context.runOnClient(client -> {
             var frame = screen.getSession().getFrame();

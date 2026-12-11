@@ -112,7 +112,7 @@ public class MinecraftRenderContext internal constructor(
                 pose.translate(x.toFloat(), y.toFloat())
                 pose.scale(scale)
                 lines.forEachIndexed { index, line ->
-                    graphics.text(font, line, 0, index * lineHeight, color, false)
+                    graphics.text(font, line, 0, index * lineHeight, color, true)
                 }
             } finally {
                 pose.popMatrix()

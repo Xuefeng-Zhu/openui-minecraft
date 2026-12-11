@@ -142,8 +142,9 @@ private fun form(context: MinecraftRenderContext): MinecraftLayout = with(contex
 private fun formControl(context: MinecraftRenderContext): MinecraftLayout = with(context) {
     val input = children("input").firstOrNull()
     val error = input?.let { frame.fieldErrors[it.identity] }.orEmpty()
+    val help = if (error.isEmpty()) text(string("hint"), theme.muted) else text(error, theme.error)
     column(text(string("label"), bold = true), input?.let { measure(it) } ?: MinecraftLayout(0),
-        text(string("hint"), theme.muted), text(error, theme.error), gap = 3)
+        help, gap = 3)
 }
 
 private fun listBlock(context: MinecraftRenderContext): MinecraftLayout = with(context) {
@@ -197,7 +198,7 @@ private fun table(context: MinecraftRenderContext): MinecraftLayout = with(conte
                 val pad = theme.spacing / 2
                 val contents = if (row == 0) label else data[column].getOrNull(row - 1).display()
                 val cell = fit(contents, right - left - pad * 2)
-                val start = if (row > 0 && numeric[column]) right - pad - font.width(cell) else left + pad
+                val start = if (numeric[column]) right - pad - font.width(cell) else left + pad
                 graphics.text(font, cell, start, top + pad, theme.text, false)
             }
         }
