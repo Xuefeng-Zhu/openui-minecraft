@@ -3,10 +3,10 @@ package com.openui.minecraft.fabric
 import com.openui.minecraft.runtime.FieldSpec
 import com.openui.minecraft.runtime.NodeIdentity
 import com.openui.minecraft.runtime.OpenUISession
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertSame
-import kotlin.test.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
 
 class RetainedWidgetsTest {
     private class Widget(var text: String = "", var cursor: Int = 0)

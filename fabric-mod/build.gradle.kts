@@ -24,7 +24,6 @@ dependencies {
     include(project(":openui-lang"))
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
-    testImplementation(kotlin("test-junit5"))
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
