@@ -25,7 +25,7 @@ public class RuntimeLibrary private constructor(
     private val functions: Map<String, OpenUIFunctionImpl>,
     internal val formNameProps: Map<String, String>,
 ) {
-    internal val parser: Library = Library.fromSpec(spec, functions)
+    internal val parser: Library = Library.fromSpec(parserSpec(spec), functions)
 
     /** Returns a new library with [component] registered. Existing sessions keep their library. */
     public fun withComponent(component: ComponentSpec): RuntimeLibrary {
@@ -73,6 +73,20 @@ public class RuntimeLibrary private constructor(
             return RuntimeLibrary(spec, functions.toMap(), mapOf("Form" to "name"))
         }
     }
+}
+
+// Section 6.3 lets a plain array of action calls reach the component as data. The Kotlin parser
+// checks component unions, so its parser-only ActionExpression schema also needs an array case.
+private fun parserSpec(spec: OpenUIObject): OpenUIObject {
+    val schema = spec["schema"] as? OpenUIObject ?: return spec
+    val definitions = schema["\$defs"] as? OpenUIObject ?: return spec
+    val action = definitions["ActionExpression"] as? OpenUIObject ?: return spec
+    val union = if (action["anyOf"] is OpenUIArray) "anyOf" else "oneOf"
+    val options = action[union] as? OpenUIArray ?: return spec
+    val actionList = OpenUIObject.of("type" to OpenUIValue.of("array"), "items" to action)
+    return spec.with("schema" to schema.with(
+        "\$defs" to definitions.with("ActionExpression" to action.with(union to OpenUIArray(options.items + actionList))),
+    ))
 }
 
 internal fun OpenUIObject.with(vararg updated: Pair<String, OpenUIValue>): OpenUIObject =
