@@ -21,12 +21,14 @@ jobs:
       - name: Install Xvfb and Mesa
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+          sudo apt-get install -y xvfb xauth libegl1 libegl-mesa0 libgl1-mesa-dri libglx-mesa0
       - name: Run Fabric client game tests
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           LP_NUM_THREADS: '2'
-        run: xvfb-run -a -s '-screen 0 1280x720x24' ./gradlew --no-daemon :fabric-mod:runClientGameTest
+          SDL_VIDEODRIVER: x11
+          SDL_VIDEO_FORCE_EGL: '1'
+        run: timeout 600 xvfb-run -a -s '-screen 0 1280x720x24' ./gradlew --no-daemon :fabric-mod:runClientGameTest
       - name: Upload Minecraft screenshots
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6

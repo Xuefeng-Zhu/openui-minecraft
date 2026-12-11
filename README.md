@@ -27,24 +27,24 @@ The installable JAR is `fabric-mod/build/libs/fabric-mod-0.1.0.jar`. Loom's deve
 
 ## Client game tests
 
-On Linux, install Xvfb, xauth, and the Mesa OpenGL libraries. From the repository root, run the Fabric client game test with Java 25.
+On Linux, install Xvfb, xauth, and Mesa's EGL and OpenGL libraries. On Debian or Ubuntu, install `xvfb xauth libegl1 libegl-mesa0 libgl1-mesa-dri libglx-mesa0`. From the repository root, run the Fabric client game test with Java 25.
 
 ```sh
-LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 xvfb-run -a -s '-screen 0 1280x720x24' \
+LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 SDL_VIDEODRIVER=x11 SDL_VIDEO_FORCE_EGL=1 \
+  timeout 600 xvfb-run -a -s '-screen 0 1280x720x24' \
   ./gradlew --no-daemon :fabric-mod:runClientGameTest
 ```
 
-The test run uses an isolated profile configured for OpenGL. It opens both bundled replays from the title screen through the same opener as `/openui demo`. It checks the partial `Hel` greeting and the final dashboard, types into the form and checks the bound destination label, submits an empty destination to trigger validation, and sends a corrected request. It also streams a new sibling next to a focused input and checks widget identity, text, focus, and caret position.
+The test task selects OpenGL in its isolated profile. SDL uses EGL to create Minecraft's sRGB window on Xvfb. Startup errors fail the task without an interactive dialog. The test opens both bundled replays from the title screen through the same opener as `/openui demo`. It checks the partial `Hel` greeting and the final dashboard, types into the form and checks the bound destination label, submits an empty destination to trigger validation, and sends a corrected request. It also streams a new sibling next to a focused input and checks widget identity, text, focus, and caret position.
 
 The test writes PNGs to `fabric-mod/build/run/clientGameTest/screenshots/`. CI uploads them as the `minecraft-client-screenshots` artifact.
 
-For a manual headless launch on a fresh development profile, set the 26.4 OpenGL option before starting the client.
+For a manual headless launch, pass Minecraft's graphics backend argument to the development client.
 
 ```sh
-mkdir -p fabric-mod/run
-printf '%s\n' 'preferredGraphicsBackend:"opengl"' > fabric-mod/run/options.txt
-LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 xvfb-run -a -s '-screen 0 1280x720x24' \
-  ./gradlew --no-daemon :fabric-mod:runClient
+LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 SDL_VIDEODRIVER=x11 SDL_VIDEO_FORCE_EGL=1 \
+  timeout 600 xvfb-run -a -s '-screen 0 1280x720x24' \
+  ./gradlew --no-daemon :fabric-mod:runClient --args='--graphicsBackend opengl'
 ```
 
 ## Implemented

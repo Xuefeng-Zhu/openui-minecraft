@@ -6,6 +6,7 @@
   "entrypoints": {
     "fabric-client-gametest": ["com.openui.minecraft.fabric.OpenUIClientGameTest"]
   },
+  "mixins": ["openui-client-test.mixins.json"],
   "depends": {
     "openui": "*",
     "fabric-client-gametest-api-v1": "*"

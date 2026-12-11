@@ -53,12 +53,6 @@ fabricApi.configureTests {
     enableClientGameTests = true
 }
 
-val clientTestOptions = layout.buildDirectory.file("run/clientGameTest/options.txt")
-tasks.named("runClientGameTest") {
-    doFirst {
-        // Loom clears the test run directory before each run.
-        val options = clientTestOptions.get().asFile
-        options.parentFile.mkdirs()
-        options.writeText("preferredGraphicsBackend:\"opengl\"\n")
-    }
+loom.runs.named("clientGameTest") {
+    programArguments.addAll("--graphicsBackend", "opengl")
 }
