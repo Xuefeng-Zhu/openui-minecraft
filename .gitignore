@@ -1,0 +1,10 @@
+run*.out
+GAP_REVIEW.md
+PROMPT*.md
+PHASE*_SUMMARY.md
+*.mp4
+build/
+.gradle/
+run/
+out/
+*.log
