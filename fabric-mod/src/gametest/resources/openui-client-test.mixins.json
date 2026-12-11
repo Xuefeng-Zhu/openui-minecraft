@@ -1,8 +1,0 @@
-{
-  "required": true,
-  "package": "com.openui.minecraft.fabric.mixin",
-  "client": ["MessageBoxMixin"],
-  "injectors": {
-    "defaultRequire": 1
-  }
-}
