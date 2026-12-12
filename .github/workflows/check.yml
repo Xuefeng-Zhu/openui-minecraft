@@ -28,7 +28,9 @@ jobs:
           ALSOFT_DRIVERS: "null"
           SDL_VIDEODRIVER: x11
           SDL_VIDEO_FORCE_EGL: '1'
-        run: python3 .github/scripts/checked.py timeout 600 xvfb-run -a -s '-screen 0 1280x720x24' ./gradlew --no-daemon :fabric-mod:runClientGameTest
+        run: |
+          python3 .github/scripts/checked.py timeout 600 xvfb-run -a -s '-screen 0 1280x720x24' ./gradlew --no-daemon :fabric-mod:runClientGameTest
+          python3 .github/scripts/checked.py timeout 600 xvfb-run -a -s '-screen 0 1280x720x24' bash fabric-mod/consumer/test.sh
       - name: Upload Minecraft screenshots
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

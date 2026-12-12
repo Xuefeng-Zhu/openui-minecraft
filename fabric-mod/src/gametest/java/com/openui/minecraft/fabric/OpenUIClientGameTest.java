@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.openui.lang.OpenUIError;
 import com.openui.lang.OpenUIErrorCode;
 import com.openui.lang.OpenUIArray;
+import com.openui.minecraft.runtime.ActionEvent;
 import com.openui.minecraft.runtime.OpenUISession;
 import com.openui.minecraft.runtime.QueryStatus;
 import com.openui.minecraft.runtime.RenderFrame;
@@ -205,7 +206,11 @@ public final class OpenUIClientGameTest implements FabricClientGameTest {
     }
 
     private static void form(ClientGameTestContext context) {
-        var screen = context.computeOnClient(client -> OpenUIClient.INSTANCE.openDemo(client, Demo.FORM, 200));
+        var events = new ArrayList<ActionEvent>();
+        var screen = context.computeOnClient(client -> OpenUIClient.INSTANCE.openDemo(client, Demo.FORM, 200, event -> {
+            events.add(event);
+            return Unit.INSTANCE;
+        }));
         context.waitFor(client -> !screen.getSession().getFrame().getStreaming()
             && screen.getSession().getFrame().getTree() != null, 100);
         var destination = context.computeOnClient(client -> {
@@ -241,6 +246,7 @@ public final class OpenUIClientGameTest implements FabricClientGameTest {
             require(screen.getFocused() == send, "The invalid submit click missed the send button");
             require(frame.getFieldErrors().containsKey(field.getIdentity()),
                 "Submitting an empty destination should show a validation error");
+            require(events.isEmpty(), "Invalid request emitted an action");
             require(Boolean.FALSE.equals(frame.getState().get("$sent").boolOrNull()),
                 "The invalid request was submitted");
         });
@@ -252,6 +258,11 @@ public final class OpenUIClientGameTest implements FabricClientGameTest {
         context.runOnClient(client -> {
             var frame = screen.getSession().getFrame();
             expectBoundDestination(screen, "North Ridge");
+            require(events.size() == 1 && "continue_conversation".equals(events.getFirst().getType()),
+                "Expected one supply request, got " + events);
+            var payload = events.getFirst().getParams().get("context");
+            require(payload instanceof com.openui.lang.OpenUIObject fields
+                && "North Ridge".equals(text(fields.get("destination"))), "Wrong submitted destination " + payload);
             require(frame.getFieldErrors().isEmpty(), "The corrected destination still has a validation error");
             require(Boolean.TRUE.equals(frame.getState().get("$sent").boolOrNull()),
                 "The valid request did not run the submit action");

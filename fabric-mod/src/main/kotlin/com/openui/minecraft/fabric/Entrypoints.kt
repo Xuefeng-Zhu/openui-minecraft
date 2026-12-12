@@ -68,12 +68,33 @@ public object OpenUIClient : ClientModInitializer {
         return 1
     }
 
+    /** Loads a complete program without requiring the nested session API on the caller's classpath. */
+    @JvmStatic
+    public fun openSource(client: Minecraft, source: String): OpenUIScreen {
+        val screen = OpenUIScreen()
+        screen.session.load(source)
+        client.gui.setScreen(screen)
+        return screen
+    }
+
     /** Opens the bundled replay on the client thread. A world is optional. */
-    public fun openDemo(client: Minecraft, demo: Demo, charsPerTick: Int): OpenUIScreen {
+    public fun openDemo(client: Minecraft, demo: Demo, charsPerTick: Int): OpenUIScreen =
+        openDemo(client, demo, charsPerTick) {}
+
+    /** Observes the action payload after the demo host handles it. */
+    public fun openDemo(
+        client: Minecraft,
+        demo: Demo,
+        charsPerTick: Int,
+        observeAction: (ActionEvent) -> Unit,
+    ): OpenUIScreen {
         require(charsPerTick in 1..200)
         val replay = DemoReplay(demo.source(), charsPerTick)
         lateinit var screen: OpenUIScreen
-        val onAction: (ActionEvent) -> Unit = { handleAction(client, screen, it) }
+        val onAction: (ActionEvent) -> Unit = {
+            handleAction(client, screen, it)
+            observeAction(it)
+        }
         val session = when (demo) {
             Demo.TOOLS -> toolsDemoSession(onAction)
             Demo.QUERY -> OpenUISession(demoLibrary, tools = queryDemoTools(), onAction = onAction)

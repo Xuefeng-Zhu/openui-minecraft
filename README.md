@@ -54,6 +54,18 @@ The installable JAR is `fabric-mod/build/libs/fabric-mod-0.1.0.jar`. Loom's deve
 
 See [OpenUI Lang conformance](CONFORMANCE.md) for renderer checks and test commands.
 
+## Hello in a fresh Fabric consumer
+
+Build with `./gradlew --no-daemon clean :fabric-mod:build`. The exported `fabric-mod/build/libs/fabric-mod-0.1.0.jar` contains the parser and runtime as nested JARs, along with the language files and offline programs under `assets/openui/`. Gradle needs network access on first setup to download the toolchain dependencies and game assets. The demos need no API key or server.
+
+In a Java 25 Fabric Loom project for the versions above, copy the exported JAR to `libs/openui.jar`. Add `implementation(files("libs/openui.jar"))` alongside the Fabric dependencies in `build.gradle.kts`. Declare `"openui": "*"` in your client mod's `fabric.mod.json` dependencies. From a client-thread callback such as a key binding, run this Java statement with the current Minecraft instance.
+
+```java
+com.openui.minecraft.fabric.OpenUIClient.openSource(client, "root = TextContent(\"Hello\")");
+```
+
+The screen displays **Hello**. For distribution, install OpenUI and its Fabric dependencies alongside the consumer in the instance's `mods` directory. The session API in the Kotlin example below is available when developing against the source modules.
+
 ## Client game tests
 
 On Linux, install Xvfb, xauth, and Mesa's EGL and OpenGL libraries. On Debian or Ubuntu, install `xvfb xauth libegl1 libegl-mesa0 libgl1-mesa-dri libglx-mesa0`. From the repository root, run the Fabric client game test with Java 25.
@@ -64,7 +76,17 @@ LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 SDL_VIDEODRIVER=x11 SDL_VIDEO_FORCE_EGL
   ./gradlew --no-daemon :fabric-mod:runClientGameTest
 ```
 
-The test task selects OpenGL in its isolated profile. SDL uses EGL to create Minecraft's sRGB window on Xvfb. Startup errors and failed assertions exit with a nonzero status without waiting for a dialog. The test opens the bundled replays from the title screen through the same opener as `/openui demo`. It checks the partial `Hel` greeting and completed dashboard, form validation and submission, and input identity, text, focus, and caret through a burst of HTTP deltas. It also clicks Retry after a failed query and checks tab selection and focus with the arrow keys.
+After building the JAR, run the isolated [consumer test](fabric-mod/consumer/InstalledRendererTest.java) under the same display setup.
+
+```sh
+LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 ALSOFT_DRIVERS=null SDL_VIDEODRIVER=x11 SDL_VIDEO_FORCE_EGL=1 \
+  python3 .github/scripts/checked.py timeout 600 xvfb-run -a -s '-screen 0 1280x720x24' \
+  bash fabric-mod/consumer/test.sh
+```
+
+The script creates a temporary standalone Loom project, installs the JAR and runs the Hello example. It checks native text output, clicks **Add a crate** in the bundled warehouse and checks that **Stock: 12 crates** becomes **Stock: 13 crates**. The temporary profile and its screenshots are removed on exit.
+
+The test task selects OpenGL in its isolated profile. SDL uses EGL to create Minecraft's sRGB window on Xvfb. Startup errors and failed assertions exit with a nonzero status without waiting for a dialog. The test opens the bundled replays from the title screen through the same opener as `/openui demo`. It checks the partial `Hel` greeting and completed dashboard, form validation and the submitted `North Ridge` destination, and input identity, text, focus, and caret through a burst of HTTP deltas. It also clicks Retry after a failed query and checks tab selection and focus with the arrow keys.
 
 The test writes PNGs to `fabric-mod/build/run/clientGameTest/screenshots/`. CI uploads them as the `minecraft-client-screenshots` artifact.
 

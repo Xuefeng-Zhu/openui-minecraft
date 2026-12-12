@@ -9,7 +9,7 @@ public final class PaintedText {
     public static boolean listening;
     public static final List<String> lines = new ArrayList<>();
 
-    static void expect(ClientGameTestContext context, String... expected) {
+    public static void expect(ClientGameTestContext context, String... expected) {
         context.runOnClient(client -> {
             lines.clear();
             listening = true;
