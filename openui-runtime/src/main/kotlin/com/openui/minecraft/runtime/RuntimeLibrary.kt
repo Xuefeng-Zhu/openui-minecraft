@@ -1,6 +1,9 @@
 package com.openui.minecraft.runtime
 
 import com.openui.lang.Library
+import com.openui.lang.OpenUIError
+import com.openui.lang.OpenUIErrorCode
+import com.openui.lang.OpenUIErrorSource
 import com.openui.lang.OpenUIArray
 import com.openui.lang.OpenUIFunctionImpl
 import com.openui.lang.OpenUIObject
@@ -25,8 +28,10 @@ public class RuntimeLibrary private constructor(
     private val functions: Map<String, OpenUIFunctionImpl>,
     internal val formNameProps: Map<String, String>,
     private val promptComponents: Set<String>? = null,
+    internal val setupError: OpenUIError? = null,
+    private val extensionSchemas: Map<String, OpenUIObject> = emptyMap(),
 ) {
-    internal val parser: Library = Library.fromSpec(parserSpec(spec), functions)
+    internal val parser: Library = Library.fromSpec(parserSpec(spec, extensionSchemas), functions)
 
     /** Returns a new library with [component] registered. Existing sessions keep their library. */
     public fun withComponent(component: ComponentSpec): RuntimeLibrary {
@@ -38,6 +43,27 @@ public class RuntimeLibrary private constructor(
         val components = spec["components"] as? OpenUIObject ?: OpenUIObject.Empty
         require(components[name] == null && definitions[name] == null) { "Component already defined: $name" }
 
+        require(component.schema["type"].text() == "object") { "$name schema must have type object" }
+        val fields = component.schema["properties"]
+        require(fields is OpenUIObject) { "$name schema.properties must be an object" }
+        for (key in fields.keys) {
+            val field = fields[key]
+            require(field is OpenUIObject) { "$name schema.properties.$key must be a schema object" }
+            val type = field["type"] ?: continue
+            require(type.text() in setOf("string", "number", "integer", "boolean", "array", "object", "null")) {
+                "$name schema.properties.$key has invalid type $type"
+            }
+        }
+        component.schema["required"]?.let { required ->
+            require(required is OpenUIArray && required.items.all { it.text() in fields.keys }) {
+                "$name schema.required must list declared properties"
+            }
+        }
+
+        // The parser fills omitted defaults only for required slots. Keep the public schema optional.
+        val defaults = fields.keys.filter { fields[it]?.get("default") != null }.map { OpenUIValue.of(it) }
+        val required = component.schema["required"].asItems()
+        val compiled = component.schema.with("required" to OpenUIArray((required + defaults).distinct()))
         val properties = schema["properties"] as? OpenUIObject ?: OpenUIObject.Empty
         val updatedSchema = schema.with(
             "\$defs" to definitions.with(name to component.schema),
@@ -50,7 +76,7 @@ public class RuntimeLibrary private constructor(
         val formProps = component.formNameProp?.let { formNameProps + (name to it) } ?: formNameProps
         return RuntimeLibrary(
             spec.with("components" to components.with(name to entry), "schema" to updatedSchema),
-            functions, formProps, promptComponents?.plus(name),
+            functions, formProps, promptComponents?.plus(name), setupError, extensionSchemas + (name to compiled),
         )
     }
 
@@ -65,10 +91,21 @@ public class RuntimeLibrary private constructor(
     public companion object {
         private val formProps = mapOf("Form" to "name")
 
-        private val bundled: RuntimeLibrary by lazy {
-            val json = checkNotNull(RuntimeLibrary::class.java.getResourceAsStream("openui-library.json"))
-                .bufferedReader().use { it.readText() }
-            RuntimeLibrary(readSpec(json), emptyMap(), formProps, minecraftPromptComponents)
+        private val bundled: RuntimeLibrary by lazy { loadBundled("openui-library.json") }
+
+        internal fun loadBundled(path: String): RuntimeLibrary = try {
+            val resource = checkNotNull(RuntimeLibrary::class.java.getResourceAsStream(path)) {
+                "Missing resource. Include it in the runtime JAR."
+            }
+            val spec = readSpec(resource.bufferedReader().use { it.readText() })
+            require(spec["schema"]?.get("\$defs") is OpenUIObject && spec["components"] is OpenUIObject) {
+                "Expected schema definitions and a component catalog"
+            }
+            RuntimeLibrary(spec, emptyMap(), formProps, minecraftPromptComponents)
+        } catch (failure: Exception) {
+            val error = OpenUIError(OpenUIErrorSource.Runtime, OpenUIErrorCode.RuntimeError,
+                "Cannot load $path: ${failure.message ?: failure.javaClass.simpleName}", path = path)
+            RuntimeLibrary(OpenUIObject.Empty, emptyMap(), formProps, setupError = error)
         }
 
         /** Loads the 82 default library components and the two chat follow-up components. */
@@ -85,9 +122,11 @@ public class RuntimeLibrary private constructor(
 
 // Section 6.3 lets a plain array of action calls reach the component as data. The Kotlin parser
 // checks component unions, so its parser-only ActionExpression schema also needs an array case.
-private fun parserSpec(spec: OpenUIObject): OpenUIObject {
-    val schema = spec["schema"] as? OpenUIObject ?: return spec
-    val definitions = schema["\$defs"] as? OpenUIObject ?: return spec
+private fun parserSpec(source: OpenUIObject, extensions: Map<String, OpenUIObject>): OpenUIObject {
+    val original = source["schema"] as? OpenUIObject ?: return source
+    val definitions = original["\$defs"].asObject().with(*extensions.toList().toTypedArray())
+    val schema = original.with("\$defs" to definitions)
+    val spec = source.with("schema" to schema)
     val action = definitions["ActionExpression"] as? OpenUIObject ?: return spec
     val union = if (action["anyOf"] is OpenUIArray) "anyOf" else "oneOf"
     val options = action[union] as? OpenUIArray ?: return spec

@@ -89,6 +89,8 @@ public class MinecraftRenderContext internal constructor(
     public val theme: OpenUITheme,
     internal val session: OpenUISession,
     internal val tabSelection: TabSelection,
+    internal val galleryPage: Int,
+    internal val changePage: (Int) -> Unit,
     private val measureNode: (RenderNode, Int) -> MinecraftLayout,
 ) {
     public fun prop(name: String): OpenUIValue? = node.element.props[name]
@@ -184,7 +186,7 @@ public class MinecraftRenderContext internal constructor(
     ): MinecraftLayout = widgetFor(node.identity, height, create, update)
 
     internal fun widgetFor(
-        identity: NodeIdentity,
+        identity: Any,
         height: Int,
         create: () -> AbstractWidget,
         update: (AbstractWidget) -> Unit,

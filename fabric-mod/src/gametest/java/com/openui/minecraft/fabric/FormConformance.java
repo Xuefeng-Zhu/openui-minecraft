@@ -30,7 +30,42 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 
 final class FormConformance {
-    private static final String SIGNUP = """
+    private static void rejectedActions(ClientGameTestContext context) {
+        var events = new ArrayList<ActionEvent>();
+        var spec = JsonParser.parseString(new OpenUISession().getLibrary().getSpec().toJson()).getAsJsonObject();
+        spec.getAsJsonObject("schema").add("actions", JsonParser.parseString("""
+            {"CopyToClipboard":{"params":{"type":"object","properties":{
+                "text":{"type":"string"},"format":{"type":"string","enum":["plain","markdown"],"default":"plain"}
+            },"required":["text"]}}}
+            """));
+        var library = RuntimeLibrary.Companion.fromJson(spec.toString(), Map.of());
+        var screen = open(context, library, """
+
+            root = Stack([literal, invalid, dynamic, unset, composite, omitted])
+            $format = "invalid"
+            literal = Button("Copy", @CopyToClipboard(7))
+            invalid = Button("Copy", @CopyToClipboard("text", "invalid"))
+            dynamic = Button("Copy", @CopyToClipboard("text", $format))
+            unset = Button("Copy", @CopyToClipboard($unset))
+            composite = Button("Copy", Action([@CopyToClipboard(7)]))
+            omitted = Button("Send")
+            """, null, (OpenUIObject) OpenUIValue.Companion.from(Map.of()), events);
+        var buttons = context.computeOnClient(client -> screen.children().stream()
+            .filter(Button.class::isInstance).map(Button.class::cast).toList());
+        equal(6, buttons.size(), "Mounted action buttons");
+        for (var button : buttons.subList(0, 5)) {
+            OpenUIClientGameTest.click(context, screen, button);
+            context.waitTick();
+            equal(button, context.computeOnClient(client -> screen.getFocused()), "Rejected action focus");
+            equal(0, events.size(), "Rejected action fired");
+        }
+        submit(context, screen, "omitted");
+        equal(1, events.size(), "Omitted action count");
+        equal("Send", events.getFirst().getHumanFriendlyMessage(), "Default message");
+        equal("continue_conversation", events.getFirst().getType(), "Default action");
+    }
+
+    static final String SIGNUP = """
         root = Stack([title, form])
         title = TextContent("Sign up", "large-heavy")
         form = Form("signup", actions, [nameField, emailField])
@@ -50,6 +85,7 @@ final class FormConformance {
         }
         try {
             scopedSignup(context);
+            rejectedActions(context);
         } catch (AssertionError failure) {
             failures.add(failure);
         }

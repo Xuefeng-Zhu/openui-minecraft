@@ -52,7 +52,7 @@ Set `JAVA_HOME` to a Java 25 JDK and put its `bin` directory on `PATH`. Run from
 
 The installable JAR is `fabric-mod/build/libs/fabric-mod-0.1.0.jar`. Loom's development client uses an offline dev profile. Run `./gradlew --no-daemon check :fabric-mod:build` for the JVM tests and the mod build.
 
-See [OpenUI Lang conformance](CONFORMANCE.md) for tested renderer behavior.
+See [OpenUI Lang conformance](CONFORMANCE.md) for renderer checks and test commands.
 
 ## Client game tests
 
@@ -80,6 +80,7 @@ LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 SDL_VIDEODRIVER=x11 SDL_VIDEO_FORCE_EGL
 
 - Incremental evaluation, retained vanilla buttons and editors, vertical scrolling, and vanilla widget narration.
 - Native stacks, cards and headings, wrapped text, tags, separators, callouts, forms, tables, lists, and tabs. Stacks render strings, numbers, and booleans in order with components. Focus a tab header and use the left or right arrow to switch tabs. The dashboard includes a Minecraft-specific `ProgressBar` component.
+- Image galleries page through pairs of resource-pack textures. External URLs display their alt text or source offline. Sliders support multiple values and skip null entries while preserving their positions in the data.
 - Single-line and multiline edits, cycling selects, checkbox and switch groups, two-way bindings, and form validation. The demo displays assistant and custom actions in local chat and asks for confirmation before opening HTTP(S) links.
 - Action buttons become active after successful stream completion. Primary submission actions validate their form. Secondary actions and local resets can run with empty required fields.
 - Shared query requests, visible loading and retry, and patch reconciliation for mutation results and pending actions.

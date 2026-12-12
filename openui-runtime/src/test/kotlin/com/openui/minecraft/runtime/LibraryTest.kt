@@ -1,11 +1,13 @@
 package com.openui.minecraft.runtime
 
+import com.openui.lang.OpenUIError
 import com.openui.lang.OpenUIObject
 import com.openui.lang.OpenUIValue
 import com.openui.lang.get
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -13,10 +15,69 @@ import kotlin.test.assertTrue
 
 internal class LibraryTest {
     @Test
+    fun missingResourceReachesTheFinalFrameAndHost() {
+        val reports = mutableListOf<List<OpenUIError>>()
+        OpenUISession(RuntimeLibrary.loadBundled("absent.json"), onErrors = { reports.add(it) }).use { session ->
+            session.push("""root = TextContent("Hello")""")
+            val errors = session.end().errors
+            assertEquals(errors, reports.single())
+            assertContains(errors.single().message, "absent.json")
+            assertContains(errors.single().message, "Missing resource")
+        }
+        OpenUISession().use { session ->
+            val frame = session.load("""root = TextContent("Hello")""")
+            assertEquals("Hello", frame.root?.props?.get("text")?.stringOrNull())
+            assertTrue(frame.errors.isEmpty())
+        }
+    }
+
+    @Test
+    fun extensionDefaultsAndExplicitArgumentsUseTheSameSlots() {
+        val slot = ComponentSpec("InventorySlot", "InventorySlot(item: string, quantity?: integer)", "Slot",
+            OpenUIValue.fromJson("""
+                {"type":"object","properties":{"item":{"type":"string"},"quantity":{"type":"integer","default":1}},
+                 "required":["item"]}
+            """.trimIndent()) as OpenUIObject)
+        val library = RuntimeLibrary.default().withComponent(slot)
+        assertContains(library.systemPrompt(), slot.signature)
+        OpenUISession(library).use { session ->
+            val initial = session.load("""root = InventorySlot("Kit")""")
+            assertTrue(initial.errors.isEmpty())
+            assertEquals(OpenUIValue.of(1), initial.root?.props?.get("quantity"))
+            val updated = session.applyPatch("""root = InventorySlot("Kit", 3)""")
+            assertEquals(initial.tree?.identity, updated.tree?.identity)
+            assertEquals(OpenUIValue.of(3), updated.root?.props?.get("quantity"))
+        }
+    }
+
+    @Test
+    fun invalidComponentsNeverEnterTheCatalog() {
+        val library = RuntimeLibrary.default()
+        val slot = ComponentSpec("InventorySlot", "InventorySlot()", "Slot",
+            OpenUIValue.fromJson("""{"type":"object","properties":{}}""") as OpenUIObject)
+        for (name in listOf("inventorySlot", "_Inventory", "Action", "Query", "Mutation", "Stack")) {
+            assertFailsWith<IllegalArgumentException> { library.withComponent(slot.copy(name = name)) }
+        }
+        val extended = library.withComponent(slot)
+        assertFailsWith<IllegalArgumentException> { extended.withComponent(slot) }
+        for (json in listOf(
+            """{"type":"object","properties":7}""",
+            """{"type":"string","properties":{}}""",
+            """{"type":"object","properties":{"item":false}}""",
+            """{"type":"object","properties":{},"required":["item"]}""",
+        )) {
+            val error = assertFailsWith<IllegalArgumentException> {
+                library.withComponent(slot.copy(schema = OpenUIValue.fromJson(json) as OpenUIObject))
+            }
+            assertContains(error.message.orEmpty(), slot.name)
+        }
+    }
+
+    @Test
     fun defaultPromptAdvertisesRenderableComponentsAndChildDescriptors() {
         val library = RuntimeLibrary.default()
         val prompt = library.systemPrompt()
-        for (type in listOf("Stack", "Tabs", "TabItem", "Form", "SelectItem", "CheckBoxItem", "SwitchItem", "Col",
+        for (type in listOf("Stack", "ImageGallery", "Slider", "Tabs", "TabItem", "Form", "SelectItem", "CheckBoxItem", "SwitchItem", "Col",
             "BarChart", "LineChart", "PieChart", "Series")) {
             assertContains(prompt, "$type(")
         }

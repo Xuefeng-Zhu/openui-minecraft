@@ -337,7 +337,8 @@ public class OpenUISession(
     }
 
     private fun readParse(parse: () -> ParseResult) {
-        parseFailure = null
+        parseFailure = library.setupError
+        if (parseFailure != null) return
         try {
             val result = parse()
             val meta = result.meta

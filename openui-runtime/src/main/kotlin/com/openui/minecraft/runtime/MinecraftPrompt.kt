@@ -6,7 +6,7 @@ import com.openui.lang.OpenUIValue
 // Includes descriptors rendered by their parents as well as standalone components.
 internal val minecraftPromptComponents = setOf(
     "Stack", "Tabs", "TabItem", "Card", "CardHeader", "InlineHeader", "Label", "TextContent", "Text", "BoldText",
-    "Separator", "Callout", "TextCallout", "Tag", "TagBlock", "Button", "Buttons",
+    "Separator", "Callout", "TextCallout", "Tag", "TagBlock", "ImageGallery", "Slider", "Button", "Buttons",
     "Input", "TextArea", "Select", "SelectItem", "CheckBoxGroup", "CheckBoxItem", "SwitchGroup", "SwitchItem",
     "FormControl", "Form", "Table", "Col", "ListBlock", "ListItem",
     "BarChart", "LineChart", "PieChart", "Series",

@@ -6,6 +6,7 @@ import com.openui.lang.OpenUIValue
 import com.openui.lang.ReactiveAssign
 import com.openui.minecraft.runtime.FieldSpec
 import com.openui.minecraft.runtime.RenderNode
+import net.minecraft.ChatFormatting
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.components.MultiLineEditBox
@@ -35,7 +36,9 @@ internal fun MinecraftRenderContext.actionButton(label: String): MinecraftLayout
             if (currentLabel != null) owner.press(id, currentLabel)
         }.build()
     }) {
-        it.message = Component.literal(label)
+        it.message = Component.literal(label).apply {
+            if (string("type") == "destructive") withStyle(ChatFormatting.RED)
+        }
         it.active = frame.actionsEnabled
     }
 }

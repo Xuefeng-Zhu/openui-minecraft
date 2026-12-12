@@ -23,17 +23,152 @@ import javax.imageio.ImageIO;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.network.chat.Component;
 
 public final class OpenUIClientGameTest implements FabricClientGameTest {
+    private static void nativeInteractions(ClientGameTestContext context) {
+        var view = context.computeOnClient(client -> {
+            var screen = new OpenUIScreen();
+            screen.getSession().load("""
+                root = ImageGallery([{src:"one",alt:"One"},null,{src:"two",alt:"Two"},{src:"three",alt:"Three"}])
+                """);
+            client.gui.setScreen(screen);
+            return screen;
+        });
+        PaintedText.expect(context, "One", "Two");
+        click(context, view, context.computeOnClient(client -> widget(view, Button.class, "Next")));
+        PaintedText.expect(context, "Three");
+        click(context, view, context.computeOnClient(client -> widget(view, Button.class, "Previous")));
+        PaintedText.expect(context, "One", "Two");
+        context.runOnClient(client -> view.getSession().load("""
+            root = Stack([Callout("info","Bound","Temporary",$show),Callout("info","Fixed","Persistent")])
+            $show = true
+            """));
+        PaintedText.expect(context, "Temporary", "Persistent");
+        context.waitFor(client -> Boolean.FALSE.equals(view.getSession().getFrame().getState().get("$show").boolOrNull()), 160);
+        PaintedText.expect(context, "Persistent");
+        context.runOnClient(client -> view.getSession().load("""
+            root = Stack([Label("Label"),Text("text","Plain"),BoldText("text","Bold"),Separator(),Tag("Chip",null,"lg","info"),TextCallout("warning","Warning","Notice"),switches,items,remove])
+            $done = false
+            switches = SwitchGroup("choices",[SwitchItem("Sound","","sound",false)])
+            items = ListBlock([ListItem("Example",null,null,"Select",@Set($done,true))])
+            remove = Button("Remove",null,"primary","destructive","large")
+            """));
+        PaintedText.expect(context, "Label", "Plain", "Bold", "Chip", "Notice", "Example");
+        var action = context.computeOnClient(client -> {
+            var remove = widget(view, Button.class, "Remove");
+            var select = widget(view, Button.class, "Select");
+            require(remove.getHeight() == 24 && remove.getY() >= select.getY() + select.getHeight(), "Button layout");
+            require(remove.getMessage().getStyle().getColor() != null, "Missing destructive color");
+            widget(view, Button.class, "Sound: Off");
+            return select;
+        });
+        click(context, view, action);
+        context.waitFor(client -> Boolean.TRUE.equals(view.getSession().getFrame().getState().get("$done").boolOrNull()), 40);
+    }
+
+    private static void streamingControls(ClientGameTestContext context) {
+        var view = context.computeOnClient(client -> {
+            var screen = new OpenUIScreen();
+            client.gui.setScreen(screen);
+            return screen;
+        });
+        var session = view.getSession();
+        var chunks = List.of("root = TextContent(\"S", "tr", "eaming", " now\")");
+        var values = List.of("S", "Str", "Streaming", "Streaming now");
+        for (int i = 0; i < chunks.size(); i++) {
+            var chunk = chunks.get(i);
+            context.runOnClient(client -> session.push(chunk));
+            PaintedText.expect(context, values.get(i));
+        }
+        context.runOnClient(client -> session.end());
+        var lines = FormConformance.SIGNUP.split("\n");
+        for (int i = 0; i < lines.length; i++) {
+            var chunk = lines[i] + (i == lines.length - 1 ? "" : "\n");
+            context.runOnClient(client -> session.push(chunk));
+            context.waitTick();
+            if (i == 1) PaintedText.expect(context, "Sign up");
+            if (i == 5) context.runOnClient(client -> {
+                widget(view, EditBox.class, "name");
+                widget(view, EditBox.class, "email");
+            });
+        }
+        for (boolean finished : List.of(false, true)) {
+            if (finished) context.runOnClient(client -> session.end());
+            context.waitTick();
+            context.runOnClient(client -> {
+                for (var label : List.of("Submit", "Cancel")) {
+                    require(widget(view, Button.class, label).active == finished, label + " activation");
+                }
+            });
+        }
+    }
+
+    private static void nullableCollections(ClientGameTestContext context) {
+        var screen = context.computeOnClient(client -> {
+            var view = new OpenUIScreen();
+            view.getSession().push("root = Stack([\"badge\", null, [42, missing, false], TextContent(\"tail\")])");
+            client.gui.setScreen(view);
+            return view;
+        });
+        PaintedText.expect(context, "badge", "42", "false", "tail");
+        var session = screen.getSession();
+        context.runOnClient(client -> session.end());
+        for (String property : List.of("tags", "images", "defaultValue")) {
+            String block = switch (property) {
+                case "tags" -> "TagBlock([\"A\",null,\"B\"])";
+                case "images" -> """
+                    ImageGallery([{src:"https://example.org/a.jpg",alt:"A"},null,{src:"https://example.org/b.jpg",alt:"B"}])""";
+                default -> "Slider(\"score\",\"discrete\",0,10,1,[1,null,3],\"Scores\")";
+            };
+            context.runOnClient(client -> session.push("root = Stack([block,TextContent(\"OK\")])\nblock = " + block));
+            for (boolean finished : List.of(false, true)) {
+                if (finished) context.runOnClient(client -> session.end());
+                boolean slider = property.equals("defaultValue");
+                if (slider) PaintedText.expect(context, "OK");
+                else PaintedText.expect(context, "A", "B", "OK");
+                context.runOnClient(client -> {
+                    var frame = session.getFrame();
+                    require(frame.getErrors().isEmpty(), "Unexpected diagnostics " + frame.getErrors());
+                    var items = (OpenUIArray) frame.node("block").getElement().getProps().get(property);
+                    require(items.getSize() == 3 && items.get(1).isNull(), "Lost middle null in " + property);
+                    expectWidgets(screen, slider ? 2 : 0);
+                    if (slider) {
+                        widget(screen, AbstractSliderButton.class, "Scores: 1");
+                        widget(screen, AbstractSliderButton.class, "Scores: 3");
+                    }
+                });
+            }
+        }
+        var second = context.computeOnClient(client -> widget(screen, AbstractSliderButton.class, "Scores: 3"));
+        var point = context.computeOnClient(client -> new double[] {
+            (second.getX() + second.getWidth() * 0.4) * client.getWindow().getScreenWidth() / screen.width,
+            (second.getY() + second.getHeight() / 2.0) * client.getWindow().getScreenHeight() / screen.height
+        });
+        context.getInput().setCursorPos(point[0], point[1]);
+        context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_LEFT);
+        context.waitTick();
+        context.runOnClient(client -> {
+            widget(screen, AbstractSliderButton.class, "Scores: 1");
+            require(widget(screen, AbstractSliderButton.class, "Scores: 4") == second, "Slider remounted");
+            var score = (com.openui.lang.OpenUIObject) session.getFrame().getState().get("score");
+            require("[1,null,4]".equals(score.get("value").toJson()), "Wrong edited values " + score);
+        });
+        PaintedText.expect(context, "OK");
+    }
+
     @Override
     public void runTest(ClientGameTestContext context) {
         context.waitForScreen(TitleScreen.class);
         context.getInput().resizeWindow(1280, 720);
         context.runOnClient(client -> client.options.guiScale().set(2));
+        nullableCollections(context);
+        streamingControls(context);
+        nativeInteractions(context);
         FormConformance.check(context);
         dashboard(context);
         form(context);
@@ -286,6 +421,22 @@ public final class OpenUIClientGameTest implements FabricClientGameTest {
             context.runOnClient(client -> screen.getSession().applyPatch("preview = TextContent(\"good\")"));
             context.waitFor(client -> "good".equals(painted[0]), 100);
         }
+        int before = context.computeOnClient(client -> reports.size());
+        for (int attempt = 0; attempt < 2; attempt++) {
+            context.runOnClient(client -> {
+                painted[0] = null;
+                screen.getSession().applyPatch("root = TextContent(\"measure fails\")");
+            });
+            context.waitFor(client -> "good".equals(painted[0]) && reports.size() > before, 100);
+            context.runOnClient(client -> {
+                require(reports.size() == before + 1, "Repeated replacement errors");
+                require("root".equals(reports.getLast().getFirst().getStatementId()), "Missing root diagnostic");
+                require(widget(screen, Button.class, "Sibling") == sibling && !sibling.active,
+                    "Failed root replacement lost the sibling or left it interactive");
+            });
+        }
+        context.runOnClient(client -> screen.getSession().applyPatch("root = TextContent(\"fixed\")"));
+        context.waitFor(client -> "fixed".equals(painted[0]) && reports.getLast().isEmpty(), 100);
     }
 
     private static void switchesTabsWithArrowKeys(ClientGameTestContext context) {

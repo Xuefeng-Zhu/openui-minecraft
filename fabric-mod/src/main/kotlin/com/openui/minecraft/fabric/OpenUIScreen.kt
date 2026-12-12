@@ -2,6 +2,9 @@ package com.openui.minecraft.fabric
 
 import com.mojang.blaze3d.platform.InputConstants
 import com.openui.lang.OpenUIError
+import com.openui.lang.OpenUIInternalApi
+import com.openui.lang.OpenUIValue
+import com.openui.lang.ReactiveAssign
 import com.openui.lang.OpenUIErrorCode
 import com.openui.lang.OpenUIErrorSource
 import com.openui.minecraft.runtime.NodeIdentity
@@ -32,6 +35,7 @@ public class OpenUIScreen @JvmOverloads constructor(
     private val widgets = RetainedWidgets<Any, AbstractWidget>()
     private val failedWidgets = mutableSetOf<AbstractWidget>()
     private val retainedWidgetActivity = mutableMapOf<AbstractWidget, Boolean>()
+    private var lastRoot: MinecraftLayout? = null
     private val lastPainted = mutableMapOf<NodeIdentity, MinecraftLayout>()
     private val paintFailures = mutableMapOf<NodeIdentity, RenderFrame>()
     private val renderErrors = linkedMapOf<NodeIdentity, OpenUIError>()
@@ -39,6 +43,8 @@ public class OpenUIScreen @JvmOverloads constructor(
     private var layoutFrame = session.frame
     private var positioned = emptyList<PositionedWidget>()
     private var pending: RenderFrame? = session.frame
+    private val galleryPages = mutableMapOf<NodeIdentity, Int>()
+    private val dismissAt = mutableMapOf<NodeIdentity, Long>()
     private val tabSelection = TabSelection { pending = session.frame }
     private val subscription = session.subscribe { pending = it }
     private var layout: MinecraftLayout? = null
@@ -65,7 +71,18 @@ public class OpenUIScreen @JvmOverloads constructor(
         if (closed) return
         onTick(session)
         session.tick()
+        dismissCallouts()
         flushFrame()
+    }
+
+    @OptIn(OpenUIInternalApi::class)
+    private fun dismissCallouts() {
+        val now = System.nanoTime()
+        for (id in dismissAt.filterValues { now >= it }.keys) {
+            dismissAt.remove(id)
+            val binding = session.frame.node(id)?.element?.props?.get("visible") as? ReactiveAssign ?: continue
+            session.setState(binding.target, OpenUIValue.of(false))
+        }
     }
 
     private fun flushFrame() {
@@ -188,10 +205,13 @@ public class OpenUIScreen @JvmOverloads constructor(
     private fun reconcile(frame: RenderFrame) {
         pending = null
         layoutFrame = frame
+        if (frame.tree == null) lastRoot = null
         lastPainted.keys.removeIf { frame.node(it) == null }
         paintFailures.entries.removeIf { (id, failedFrame) -> failedFrame !== frame || frame.node(id) == null }
         renderErrors.keys.removeIf { frame.node(it) == null }
         tabSelection.retain(frame)
+        galleryPages.keys.removeIf { frame.node(it) == null }
+        dismissAt.keys.removeIf { frame.node(it) == null }
         val content = frame.tree?.let { measure(frame, it, contentWidth) }
         layout = withQueryFeedback(frame, content)
         val arranged = mutableListOf<PositionedWidget>()
@@ -240,11 +260,28 @@ public class OpenUIScreen @JvmOverloads constructor(
         return MinecraftLayout(y + (content?.height ?: 0), { _, _, _ -> }, parts)
     }
 
+    @OptIn(OpenUIInternalApi::class)
     private fun measure(frame: RenderFrame, node: RenderNode, width: Int): MinecraftLayout {
         val id = node.identity
         val type = id.componentType
-        val context = MinecraftRenderContext(node, frame, width, font, theme, session, tabSelection) { child, available ->
+        // A replacement root has a new identity. Keep its predecessor inert until a successful paint.
+        if (node === frame.tree && id !in lastPainted) {
+            lastRoot?.takeIf { it.component?.width == width }?.let { previous ->
+                lastPainted[id] = MinecraftLayout(previous.height, previous.paint, previous.children,
+                    previous.control, MeasuredComponent(id, width))
+            }
+        }
+        val context = MinecraftRenderContext(node, frame, width, font, theme, session, tabSelection,
+            galleryPages[id] ?: 0, { page ->
+                galleryPages[id] = page
+                pending = session.frame
+            }) { child, available ->
             measure(frame, child, available)
+        }
+        if (type == "Callout") {
+            if (context.prop("visible") is ReactiveAssign && context.value("visible")?.boolOrNull() == true) {
+                dismissAt.putIfAbsent(id, System.nanoTime() + 3_000_000_000L)
+            } else dismissAt.remove(id)
         }
         val renderer = registry[type] ?: return context.text("[$type]", theme.muted)
         val component = MeasuredComponent(id, width)
@@ -329,6 +366,7 @@ public class OpenUIScreen @JvmOverloads constructor(
             return
         }
         if (id != null && !retained) {
+            if (id === layoutFrame.tree?.identity) lastRoot = box
             lastPainted[id] = box
             renderErrors.remove(id)
         }

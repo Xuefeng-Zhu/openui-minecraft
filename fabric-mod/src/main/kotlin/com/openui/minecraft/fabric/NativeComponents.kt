@@ -20,6 +20,8 @@ internal fun registerDefaults(registry: MinecraftRendererRegistry): MinecraftRen
     register("TextCallout", ::callout)
     register("Tag", ::tag)
     register("TagBlock", ::tagBlock)
+    register("ImageGallery", ::imageGallery)
+    register("Slider", ::slider)
     register("Button") { it.actionButton(it.string("label")) }
     register("Buttons") { it.flow(it.children("buttons"), it.string("direction") != "column", it.theme.spacing) }
     register("Input", ::textField)
