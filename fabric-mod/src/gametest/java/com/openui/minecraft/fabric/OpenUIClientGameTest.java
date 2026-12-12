@@ -34,6 +34,7 @@ public final class OpenUIClientGameTest implements FabricClientGameTest {
         context.waitForScreen(TitleScreen.class);
         context.getInput().resizeWindow(1280, 720);
         context.runOnClient(client -> client.options.guiScale().set(2));
+        FormConformance.check(context);
         dashboard(context);
         form(context);
         retainsFocusedInputDuringHttpBurst(context);
@@ -380,7 +381,7 @@ public final class OpenUIClientGameTest implements FabricClientGameTest {
         require(green > 400, "The donut's second slice was not painted");
     }
 
-    private static BufferedImage screenshot(ClientGameTestContext context, String name) {
+    static BufferedImage screenshot(ClientGameTestContext context, String name) {
         try {
             return ImageIO.read(context.takeScreenshot(name).toFile());
         } catch (IOException failure) {
@@ -400,7 +401,7 @@ public final class OpenUIClientGameTest implements FabricClientGameTest {
         return changed;
     }
 
-    private static void click(ClientGameTestContext context, OpenUIScreen screen, AbstractWidget widget) {
+    static void click(ClientGameTestContext context, OpenUIScreen screen, AbstractWidget widget) {
         double[] position = context.computeOnClient(client -> {
             var window = client.getWindow();
             return new double[] {

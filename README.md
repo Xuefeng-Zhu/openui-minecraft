@@ -52,6 +52,8 @@ Set `JAVA_HOME` to a Java 25 JDK and put its `bin` directory on `PATH`. Run from
 
 The installable JAR is `fabric-mod/build/libs/fabric-mod-0.1.0.jar`. Loom's development client uses an offline dev profile. Run `./gradlew --no-daemon check :fabric-mod:build` for the JVM tests and the mod build.
 
+See [OpenUI Lang conformance](CONFORMANCE.md) for tested renderer behavior.
+
 ## Client game tests
 
 On Linux, install Xvfb, xauth, and Mesa's EGL and OpenGL libraries. On Debian or Ubuntu, install `xvfb xauth libegl1 libegl-mesa0 libgl1-mesa-dri libglx-mesa0`. From the repository root, run the Fabric client game test with Java 25.

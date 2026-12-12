@@ -53,6 +53,10 @@ fabricApi.configureTests {
     enableClientGameTests = true
 }
 
+sourceSets.named("gametest") {
+    resources.srcDir(project(":conformance").layout.projectDirectory.dir("src/test/resources"))
+}
+
 loom.runs.named("clientGameTest") {
     programArguments.addAll("--graphicsBackend", "opengl")
     // Fabric Loader otherwise waits for its crash dialog to be dismissed under Xvfb.

@@ -162,7 +162,8 @@ private fun tagBlock(context: MinecraftRenderContext): MinecraftLayout = with(co
 }
 
 private fun form(context: MinecraftRenderContext): MinecraftLayout = with(context) {
-    flow(children("fields") + children("buttons"), false, theme.spacing)
+    val content = children("fields") + children("children")
+    flow(content + children("buttons"), false, theme.spacing)
 }
 
 private fun formControl(context: MinecraftRenderContext): MinecraftLayout = with(context) {

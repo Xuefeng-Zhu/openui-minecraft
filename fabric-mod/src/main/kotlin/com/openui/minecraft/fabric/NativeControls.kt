@@ -43,7 +43,7 @@ internal fun MinecraftRenderContext.actionButton(label: String): MinecraftLayout
 internal fun textField(context: MinecraftRenderContext): MinecraftLayout = with(context) {
     val owner = session
     val id = node.identity
-    val spec = FieldSpec(id.componentType)
+    val spec = FieldSpec(if (id.componentType == "Input") "input" else id.componentType)
     val multiline = id.componentType == "TextArea"
     val placeholder = string("placeholder")
     val label = Component.literal(string("name").ifEmpty { id.componentType })
