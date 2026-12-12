@@ -26,6 +26,8 @@ with tempfile.TemporaryDirectory() as folder:
             ("echo '[Render thread/ERROR] (Minecraft) probe'", 1),
             ("exit 7", 7),
             ("echo 'WARNING: probe'", 0),
+            ("echo '[Render thread/ERROR] (Minecraft) Illegal option value 0 for Anisotropic Filtering'", 0),
+            ("echo '[Render thread/ERROR] (Minecraft) Illegal option value 0 for Anisotropic Filtering; probe'", 1),
         ]:
             env = dict(os.environ, PROBE=probe, PATH=folder + os.pathsep + os.environ["PATH"])
             result = subprocess.run(["bash", "-e", "-c", command], cwd=root, env=env, capture_output=True)
