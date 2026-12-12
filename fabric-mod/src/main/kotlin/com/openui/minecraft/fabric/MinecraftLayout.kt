@@ -43,12 +43,15 @@ public class MinecraftLayout internal constructor(
     internal val paint: (GuiGraphicsExtractor, Int, Int) -> Unit,
     internal val children: List<Placement>,
     internal val control: Control? = null,
+    internal val component: MeasuredComponent? = null,
 ) {
     public constructor(height: Int, paint: (GuiGraphicsExtractor, Int, Int) -> Unit = { _, _, _ -> }) :
         this(height, paint, emptyList())
 }
 
 internal data class Placement(val layout: MinecraftLayout, val x: Int, val y: Int, val width: Int)
+
+internal data class MeasuredComponent(val identity: NodeIdentity, val width: Int)
 
 internal class Control(
     val identity: Any,
@@ -129,6 +132,23 @@ public class MinecraftRenderContext internal constructor(
         gap: Int,
         padding: Int = 0,
         paint: (GuiGraphicsExtractor, Int, Int, Int) -> Unit = { _, _, _, _ -> },
+    ): MinecraftLayout = flow(children, row, gap, padding, paint, ::measure)
+
+    internal fun stackFlow(children: List<StackChild>, row: Boolean, gap: Int): MinecraftLayout =
+        flow(children, row, gap, padding = 0, paint = { _, _, _, _ -> }) { child, cell ->
+            when (child) {
+                is StackChild.Component -> measure(child.node, cell)
+                is StackChild.Text -> text(child.value, width = cell)
+            }
+        }
+
+    private fun <T> flow(
+        children: List<T>,
+        row: Boolean,
+        gap: Int,
+        padding: Int,
+        paint: (GuiGraphicsExtractor, Int, Int, Int) -> Unit,
+        measureChild: (T, Int) -> MinecraftLayout,
     ): MinecraftLayout {
         val available = (width - padding * 2).coerceAtLeast(1)
         // Narrow screens fall back to a column instead of squeezing controls into unusable cells.
@@ -138,7 +158,7 @@ public class MinecraftRenderContext internal constructor(
         var tallest = 0
         val arranged = mutableListOf<Placement>()
         for (child in children) {
-            val layout = measure(child, cell)
+            val layout = measureChild(child, cell)
             if (layout.height == 0) continue
             arranged += Placement(layout, if (horizontal) offset else padding, if (horizontal) padding else offset, cell)
             offset += (if (horizontal) cell else layout.height) + gap

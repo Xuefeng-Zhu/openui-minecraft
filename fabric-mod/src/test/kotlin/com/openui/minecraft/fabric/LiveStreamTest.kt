@@ -1,5 +1,6 @@
 package com.openui.minecraft.fabric
 
+import com.openui.lang.OpenUIErrorCode
 import com.openui.lang.OpenUIValue
 import com.openui.minecraft.runtime.OpenUISession
 import com.openui.minecraft.runtime.QueryStatus
@@ -25,7 +26,7 @@ class LiveStreamTest {
             val release = CountDownLatch(1)
             val owner = Thread.currentThread()
             val framesOnOwner = mutableListOf<Boolean>()
-            val type = if (sse) "text/event-stream; charset=utf-8" else "application/x-ndjson"
+            val type = if (sse) "text/event-stream; charset=utf-8; openui-delta=\"json\"" else "application/x-ndjson"
             val start = "\"root = Stack([greeting])\\ngreeting = TextContent(\\\"Hel\""
             val finish = "\"lo 🌍\\\")\""
             fun wire(line: String) = if (sse) "data: $line\r\n\r\n" else "$line\n"
@@ -48,6 +49,42 @@ class LiveStreamTest {
                         assertEquals("Hello 🌍", text(session))
                         assertTrue(framesOnOwner.all { it })
                     }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun rawTransportsPreserveQuotedSourceAndNewlines() {
+        val plain = "root = TextContent(\r\n\"hello\"\r\n)"
+        val sse = "data: root = TextContent(\ndata:\n\ndata: \"hello\"\ndata:\n\ndata: )\n\ndata: [DONE]\n\n"
+        for ((type, body, expected) in listOf(
+            Triple("text/plain", plain, plain),
+            Triple("text/event-stream", sse, plain.replace("\r\n", "\n")),
+        )) {
+            withServer(type, { it.writeIrregularly(body) }) { uri ->
+                OpenUISession().use { session ->
+                    LiveStream(uri).use { stream ->
+                        await { stream.tick(session); stream.done }
+                        assertEquals(expected, session.source)
+                        assertEquals("hello", session.frame.root?.props?.get("text")?.stringOrNull())
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun invalidJsonDeltaFailsWithoutTreatingItAsSource() {
+        withServer("application/x-ndjson", {
+            it.writeIrregularly("\"root = Button(\\\"Send\\\")\"\n{\"unexpected\":true}\n")
+        }) { uri ->
+            OpenUISession().use { session ->
+                LiveStream(uri).use { stream ->
+                    await { stream.tick(session); stream.done }
+                    assertEquals("root = Button(\"Send\")", session.source)
+                    assertEquals("Live stream failed: Expected a JSON string delta", stream.status(session.frame))
+                    assertFalse(session.frame.actionsEnabled)
                 }
             }
         }
@@ -132,6 +169,37 @@ class LiveStreamTest {
                     assertNull(session.frame.node("bad"))
                     assertEquals("Hello", text(session))
                     assertEquals("Live stream - complete", stream.status(session.frame))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun builtInCommandReportsUnavailableQueryAndMutationTools() {
+        val source = """
+            root = Stack([TextContent(stock), submit])
+            stock = Query("read_stock", {}, "Unknown stock")
+            submit = Button("Save", Action([@Run(save), @ToAssistant("Saved")]))
+            save = Mutation("save_stock", {})
+        """.trimIndent()
+        val events = mutableListOf<String>()
+        withServer("text/plain", { it.writeIrregularly(source) }) { uri ->
+            liveCommandSession { events += it.humanFriendlyMessage }.use { session ->
+                LiveStream(uri).use { stream ->
+                    await { stream.tick(session); stream.done }
+                    session.tick()
+                    assertEquals("Unknown stock", session.frame.queries["stock"]?.data?.stringOrNull())
+                    assertEquals("stock [tool-not-found]: Unavailable tool read_stock. No tools are registered.",
+                        stream.status(session.frame))
+                    val write = session.press(checkNotNull(session.frame.node("submit")).identity, "Save")
+                        .toCompletableFuture()
+                    session.tick()
+                    assertFalse(write.join())
+                    assertEquals("save [tool-not-found]: Unavailable tool save_stock. No tools are registered.",
+                        stream.status(session.frame))
+                    assertEquals(setOf("read_stock", "save_stock"),
+                        session.frame.errors.filter { it.code == OpenUIErrorCode.ToolNotFound }.map { it.toolName }.toSet())
+                    assertTrue(events.isEmpty())
                 }
             }
         }

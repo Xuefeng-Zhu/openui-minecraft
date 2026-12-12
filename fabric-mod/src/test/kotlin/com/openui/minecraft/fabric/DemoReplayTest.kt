@@ -9,9 +9,33 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 
 class DemoReplayTest {
+    @Test
+    fun toolsDemoWritesRefreshesAndPatchesTheHeading() {
+        val events = mutableListOf<ActionEvent>()
+        toolsDemoSession { events += it }.use { session ->
+            val replay = DemoReplay(Demo.TOOLS.source(), 200)
+            while (!replay.done) replay.tick(session)
+            session.tick()
+            assertEquals("Stock: 12 crates", session.frame.node("stockText")?.element?.props?.get("text")?.stringOrNull())
+            val button = checkNotNull(session.frame.node("restock")).identity
+            val count = checkNotNull(session.frame.node("stockText")).identity
+            val write = session.press(button, "Add a crate").toCompletableFuture()
+            assertFalse(write.isDone)
+            session.tick()
+            session.tick()
+            assertTrue(write.join())
+            assertEquals("Stock: 13 crates", session.frame.node("stockText")?.element?.props?.get("text")?.stringOrNull())
+            assertEquals("Stock updated", session.frame.node("heading")?.element?.props?.get("subtitle")?.stringOrNull())
+            assertEquals("Stock updated", events.single().humanFriendlyMessage)
+            assertSame(count, session.frame.node("stockText")?.identity)
+            assertSame(button, session.frame.node("restock")?.identity)
+        }
+    }
+
     @Test
     fun dashboardShowsPartialTextAndForwardReferencesBeforeEnd() {
         val session = OpenUISession(demoLibrary)

@@ -1,0 +1,6 @@
+root = Stack([heading, stockText, restock])
+heading = CardHeader("Village warehouse")
+stockText = TextContent("Stock: " + stock + " crates")
+restock = Button("Add a crate", Action([@Run(write), @Run(stock), @ToAssistant("Stock updated")]))
+stock = Query("stock", {}, 12)
+write = Mutation("add_crate", {})

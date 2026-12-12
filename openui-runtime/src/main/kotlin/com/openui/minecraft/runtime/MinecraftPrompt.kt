@@ -9,6 +9,7 @@ internal val minecraftPromptComponents = setOf(
     "Separator", "Callout", "TextCallout", "Tag", "TagBlock", "Button", "Buttons",
     "Input", "TextArea", "Select", "SelectItem", "CheckBoxGroup", "CheckBoxItem", "SwitchGroup", "SwitchItem",
     "FormControl", "Form", "Table", "Col", "ListBlock", "ListItem",
+    "BarChart", "LineChart", "PieChart", "Series",
 )
 
 private val componentUnion = Regex("""\b[A-Z]\w*(?: \| [A-Z]\w*)+""")
@@ -26,6 +27,8 @@ internal fun minecraftPromptSpec(spec: OpenUIObject, supported: Set<String>): Op
                 "signature" to OpenUIValue.of(signature.replace("icon?: Icon", "icon?: null")),
                 "description" to OpenUIValue.of("Styled tag with a size and variant."),
             )
+        } else if (name == "LineChart") {
+            displayed.with("signature" to OpenUIValue.of(signature.replace(" | \"natural\"", "")))
         } else displayed
     })
     // The upstream examples and group notes target the React catalog and its rendering behavior.

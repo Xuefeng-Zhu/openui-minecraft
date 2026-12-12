@@ -1,6 +1,10 @@
 package com.openui.minecraft.fabric
 
 import com.mojang.blaze3d.platform.InputConstants
+import com.openui.lang.OpenUIError
+import com.openui.lang.OpenUIErrorCode
+import com.openui.lang.OpenUIErrorSource
+import com.openui.minecraft.runtime.NodeIdentity
 import com.openui.minecraft.runtime.OpenUISession
 import com.openui.minecraft.runtime.RenderFrame
 import com.openui.minecraft.runtime.RenderNode
@@ -14,18 +18,25 @@ import net.minecraft.network.chat.Component
 import kotlin.math.roundToInt
 
 /** Native screen for one session. Open, feed, and interact with it on the Minecraft client thread. */
-public class OpenUIScreen(
+public class OpenUIScreen @JvmOverloads constructor(
     public val session: OpenUISession = OpenUISession(),
     private val registry: MinecraftRendererRegistry = MinecraftRendererRegistry.defaults(),
     private val theme: OpenUITheme = OpenUITheme(),
     private val onTick: (OpenUISession) -> Unit = {},
     private val status: () -> String = { "" },
     private val onClose: () -> Unit = {},
+    private val onRenderErrors: (List<OpenUIError>) -> Unit = {},
 ) : Screen(Component.literal("OpenUI")) {
     private data class PositionedWidget(val widget: AbstractWidget, val top: Int, val identity: Any)
     private data class RetryControl(val id: String)
     private val widgets = RetainedWidgets<Any, AbstractWidget>()
     private val failedWidgets = mutableSetOf<AbstractWidget>()
+    private val retainedWidgetActivity = mutableMapOf<AbstractWidget, Boolean>()
+    private val lastPainted = mutableMapOf<NodeIdentity, MinecraftLayout>()
+    private val paintFailures = mutableMapOf<NodeIdentity, RenderFrame>()
+    private val renderErrors = linkedMapOf<NodeIdentity, OpenUIError>()
+    private var reportedRenderErrors = emptyList<OpenUIError>()
+    private var layoutFrame = session.frame
     private var positioned = emptyList<PositionedWidget>()
     private var pending: RenderFrame? = session.frame
     private val tabSelection = TabSelection { pending = session.frame }
@@ -82,6 +93,8 @@ public class OpenUIScreen(
         graphics.enableScissor(left, top, left + contentWidth, bottom)
         try {
             layout?.let { paint(it, graphics, left, top - scroll) }
+            // A painter may reject its layout after measurement. Restore its retained controls too.
+            if (pending != null) flushFrame()
             positioned.forEach { (widget) ->
                 if (widget.y + widget.height <= top || widget.y >= bottom) return@forEach
                 if (widget !in failedWidgets) {
@@ -101,6 +114,7 @@ public class OpenUIScreen(
         } finally {
             graphics.disableScissor()
         }
+        reportRenderErrors()
         if (maxScroll > 0) {
             val track = bottom - top
             val thumb = (track.toLong() * track / (track + maxScroll)).toInt().coerceIn(minOf(8, track), track)
@@ -173,6 +187,10 @@ public class OpenUIScreen(
 
     private fun reconcile(frame: RenderFrame) {
         pending = null
+        layoutFrame = frame
+        lastPainted.keys.removeIf { frame.node(it) == null }
+        paintFailures.entries.removeIf { (id, failedFrame) -> failedFrame !== frame || frame.node(id) == null }
+        renderErrors.keys.removeIf { frame.node(it) == null }
         tabSelection.retain(frame)
         val content = frame.tree?.let { measure(frame, it, contentWidth) }
         layout = withQueryFeedback(frame, content)
@@ -182,9 +200,11 @@ public class OpenUIScreen(
             if (focused === widget) clearFocus()
             removeWidget(widget)
             failedWidgets.remove(widget)
+            retainedWidgetActivity.remove(widget)
         }
         positioned = arranged
         scrollTo(scroll)
+        reportRenderErrors()
     }
 
     private fun withQueryFeedback(frame: RenderFrame, content: MinecraftLayout?): MinecraftLayout? {
@@ -221,54 +241,96 @@ public class OpenUIScreen(
     }
 
     private fun measure(frame: RenderFrame, node: RenderNode, width: Int): MinecraftLayout {
-        val type = node.identity.componentType
+        val id = node.identity
+        val type = id.componentType
         val context = MinecraftRenderContext(node, frame, width, font, theme, session, tabSelection) { child, available ->
             measure(frame, child, available)
         }
         val renderer = registry[type] ?: return context.text("[$type]", theme.muted)
+        val component = MeasuredComponent(id, width)
+        if (paintFailures[id] === frame) return retainedLayout(component) ?: context.text("[$type unavailable]", theme.error)
         return try {
             val box = renderer.measure(context)
-            var failed = false
-            MinecraftLayout(box.height, { graphics, x, y ->
-                if (!failed) {
-                    try {
-                        box.paint(graphics, x, y)
-                    } catch (failure: Exception) {
-                        failed = true
-                        rendererLog.warn("Could not draw OpenUI component {}", type, failure)
-                    }
-                }
-                if (failed) graphics.text(font, "[$type unavailable]", x, y, theme.error, false)
-            }, box.children, box.control)
+            MinecraftLayout(box.height, box.paint, box.children, box.control, component)
         } catch (failure: Exception) {
-            rendererLog.warn("Could not measure OpenUI component {}", type, failure)
-            context.text("[$type unavailable]", theme.error)
+            recordRenderError(id, failure)
+            retainedLayout(component) ?: context.text("[$type unavailable]", theme.error)
         }
+    }
+
+    private fun retainedLayout(component: MeasuredComponent): MinecraftLayout? =
+        lastPainted[component.identity]?.takeIf { it.component == component }
+
+    private fun recordRenderError(id: NodeIdentity, failure: Exception) {
+        if (id in renderErrors) return
+        renderErrors[id] = OpenUIError(OpenUIErrorSource.Runtime, OpenUIErrorCode.RenderError,
+            "Component ${id.componentType} render failed: ${failure.message ?: failure.javaClass.simpleName}",
+            id.statementId, id.componentType)
+        rendererLog.warn("Could not render OpenUI component {}", id.componentType, failure)
+    }
+
+    private fun reportRenderErrors() {
+        val current = renderErrors.values.toList()
+        if (current == reportedRenderErrors) return
+        reportedRenderErrors = current
+        onRenderErrors(current)
     }
 
     private fun arrange(
         box: MinecraftLayout, x: Int, y: Int, width: Int, arranged: MutableList<PositionedWidget>,
+        stale: Boolean = false,
     ) {
+        val component = box.component
+        val retained = stale || (component != null && component.identity in renderErrors && retainedLayout(component) === box)
         box.control?.let { control ->
             try {
                 val widget = widgets.use(control.identity, control.create) {
                     if (it.width != width || it.height != box.height) it.setSize(width, box.height)
                     if (it.x != x) it.x = x
                     it.setTabOrderGroup(arranged.size)
-                    control.update(it)
-                    if (it in failedWidgets) it.active = false
+                    if (retained) {
+                        retainedWidgetActivity.putIfAbsent(it, it.active)
+                    } else {
+                        retainedWidgetActivity.remove(it)?.let { active -> it.active = active }
+                        control.update(it)
+                    }
+                    if (retained || it in failedWidgets) it.active = false
                 }
                 arranged += PositionedWidget(widget, y, control.identity)
             } catch (failure: Exception) {
                 rendererLog.warn("Could not update OpenUI widget {}", control.identity, failure)
             }
         }
-        box.children.forEach { arrange(it.layout, x + it.x, y + it.y, it.width, arranged) }
+        box.children.forEach { arrange(it.layout, x + it.x, y + it.y, it.width, arranged, retained) }
     }
 
-    private fun paint(box: MinecraftLayout, graphics: GuiGraphicsExtractor, x: Int, y: Int) {
+    private fun paint(box: MinecraftLayout, graphics: GuiGraphicsExtractor, x: Int, y: Int, stale: Boolean = false) {
         if (y >= bottom || y + box.height <= top) return
-        box.paint(graphics, x, y)
-        box.children.forEach { paint(it.layout, graphics, x + it.x, y + it.y) }
+        val component = box.component
+        val id = component?.identity
+        val retained = stale || (component != null && component.identity in renderErrors && retainedLayout(component) === box)
+        try {
+            box.paint(graphics, x, y)
+            box.children.forEach { paint(it.layout, graphics, x + it.x, y + it.y, retained) }
+        } catch (failure: Exception) {
+            if (component == null) throw failure
+            val failed = component.identity
+            recordRenderError(failed, failure)
+            if (!retained) {
+                paintFailures[failed] = layoutFrame
+                if (pending == null) pending = layoutFrame
+                val fallback = retainedLayout(component)
+                if (fallback != null && fallback !== box) {
+                    paint(fallback, graphics, x, y, stale = true)
+                    return
+                }
+            }
+            graphics.text(font, "[${failed.componentType} unavailable]", x, y, theme.error, false)
+            return
+        }
+        if (id != null && !retained) {
+            lastPainted[id] = box
+            renderErrors.remove(id)
+        }
     }
 }

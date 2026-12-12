@@ -16,10 +16,11 @@ internal class LibraryTest {
     fun defaultPromptAdvertisesRenderableComponentsAndChildDescriptors() {
         val library = RuntimeLibrary.default()
         val prompt = library.systemPrompt()
-        for (type in listOf("Stack", "Tabs", "TabItem", "Form", "SelectItem", "CheckBoxItem", "SwitchItem", "Col")) {
+        for (type in listOf("Stack", "Tabs", "TabItem", "Form", "SelectItem", "CheckBoxItem", "SwitchItem", "Col",
+            "BarChart", "LineChart", "PieChart", "Series")) {
             assertContains(prompt, "$type(")
         }
-        for (type in listOf("BarChart", "Series", "Icon", "EditableTable", "FollowUpItem")) {
+        for (type in listOf("AreaChart", "Icon", "EditableTable", "FollowUpItem")) {
             assertFalse(Regex("\\b$type\\b").containsMatchIn(prompt), type)
         }
         OpenUISession(library).use { session ->

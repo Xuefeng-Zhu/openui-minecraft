@@ -2,6 +2,7 @@ package com.openui.minecraft.fabric
 
 import com.openui.lang.OpenUIObject
 import com.openui.lang.OpenUIValue
+import com.openui.minecraft.runtime.ActionEvent
 import com.openui.minecraft.runtime.ComponentSpec
 import com.openui.minecraft.runtime.OpenUISession
 import com.openui.minecraft.runtime.RuntimeLibrary
@@ -13,10 +14,36 @@ import java.util.concurrent.TimeUnit
 public enum class Demo(public val commandName: String) {
     DASHBOARD("dashboard"),
     FORM("form"),
-    QUERY("query");
+    QUERY("query"),
+    TOOLS("tools");
 
     internal fun source(): String = checkNotNull(javaClass.getResource("/assets/openui/demos/$commandName.oui"))
         .readText(Charsets.UTF_8)
+}
+
+internal fun toolsDemoSession(onAction: (ActionEvent) -> Unit): OpenUISession {
+    val tools = object : ToolProvider {
+        private var stock = 12
+
+        override fun availableNames(): Set<String> = setOf("stock", "add_crate")
+
+        override fun call(name: String, args: OpenUIValue): CompletableFuture<OpenUIValue>? {
+            val data = when (name) {
+                "stock" -> OpenUIValue.of(stock)
+                "add_crate" -> OpenUIValue.of(++stock)
+                else -> return null
+            }
+            return CompletableFuture.completedFuture(data)
+        }
+    }
+    lateinit var session: OpenUISession
+    session = OpenUISession(demoLibrary, tools = tools, onAction = { event ->
+        if (event.type == "continue_conversation" && event.humanFriendlyMessage == "Stock updated") {
+            session.applyPatch("""heading = CardHeader("Village warehouse", "Stock updated")""")
+        }
+        onAction(event)
+    })
+    return session
 }
 
 internal fun queryDemoTools(): ToolProvider {

@@ -11,6 +11,7 @@ Join a world and open chat.
 - `/openui demo` or **G** opens the dashboard. The key is rebindable under **Options → Controls → Key Binds → Miscellaneous**.
 - `/openui demo form` opens the supply request form. Try submitting with an empty destination, then fill it in and submit again.
 - `/openui demo query` opens a local stock lookup that fails once. Select **Retry** to fetch the stock count.
+- `/openui demo tools` opens a local warehouse example. Select **Add a crate** to run a mutation, refresh the stock count, and apply a patch to the heading.
 - `/openui demo dashboard 20` replays the dashboard at 20 characters per client tick. Each demo accepts 1–200 characters per tick and defaults to 10.
 - `/openui stream <url>` opens a live OpenUI Lang response from an HTTP or HTTPS endpoint.
 
@@ -18,9 +19,18 @@ The status line identifies the bundled replays as offline. The dashboard pauses 
 
 ## Live HTTP input
 
-The client sends a GET request. For `text/event-stream`, each SSE event's `data` is a delta. Consecutive `data` lines in an event are joined with a newline. For line-delimited responses, the client reads each plain line as an OpenUI source line and adds a newline. Both formats accept JSON strings for exact deltas, including embedded newlines and partial words. Clean EOF or a `[DONE]` marker completes the stream. On an HTTP transfer failure, the screen keeps the preview, reports the error in the status line, and leaves actions disabled. Reopen the stream command to retry. Closing the screen cancels the read.
+The client sends a GET request and chooses framing from the response's `Content-Type`.
 
-An SSE endpoint can send this response.
+- `text/plain` streams OpenUI source directly, preserving quotes and line endings.
+- `text/event-stream` appends each event's raw `data` payload. Consecutive `data` lines in one event are joined with a newline. To end a delta with a newline, add an empty `data:` line to that event.
+- `text/event-stream; openui-delta=json` decodes each event payload as one JSON string.
+- `application/x-ndjson` decodes each nonblank line as one JSON string. JSON strings carry exact deltas, including escaped newlines and partial words.
+
+Clean EOF completes any stream. SSE and NDJSON also accept an unquoted `[DONE]` marker. A malformed JSON delta or failed HTTP transfer keeps the preview, reports the error in the status line, and leaves actions disabled. Reopen the stream command to retry. Closing the screen cancels the read.
+
+The built-in stream command has no registered tools. When an action or query needs one, the status line names the unavailable tool. Query defaults stay visible.
+
+An SSE endpoint can send this response with `Content-Type: text/event-stream; openui-delta=json`.
 
 ```text
 data: "root = Stack([greeting])\ngreeting = TextContent(\"Hel"
@@ -67,12 +77,13 @@ LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 SDL_VIDEODRIVER=x11 SDL_VIDEO_FORCE_EGL
 ## Implemented
 
 - Incremental evaluation, retained vanilla buttons and editors, vertical scrolling, and vanilla widget narration.
-- Native stacks, cards and headings, wrapped text, tags, separators, callouts, forms, tables, lists, and tabs. Focus a tab header and use the left or right arrow to switch tabs. The dashboard includes a Minecraft-specific `ProgressBar` component.
+- Native stacks, cards and headings, wrapped text, tags, separators, callouts, forms, tables, lists, and tabs. Stacks render strings, numbers, and booleans in order with components. Focus a tab header and use the left or right arrow to switch tabs. The dashboard includes a Minecraft-specific `ProgressBar` component.
 - Single-line and multiline edits, cycling selects, checkbox and switch groups, two-way bindings, and form validation. The demo displays assistant and custom actions in local chat and asks for confirmation before opening HTTP(S) links.
 - Action buttons become active after successful stream completion. Primary submission actions validate their form. Secondary actions and local resets can run with empty required fields.
 - Shared query requests, visible loading and retry, and patch reconciliation for mutation results and pending actions.
 - A completed live response with no renderable root shows the statement and diagnostic code in the status line. A renderable root keeps its valid children, and failed queries still offer Retry.
-- The default system prompt advertises the Minecraft renderer's components and child descriptors. Other catalog components, including charts, still parse and can show placeholder labels.
+- The default system prompt advertises the Minecraft renderer's components and child descriptors. Other catalog components, such as area and radar charts, still parse and can show placeholder labels.
+- Native grouped and stacked bar charts, straight and stepped line charts, and pie and donut charts. Charts update when their evaluated data changes. The `natural` line variant draws straight segments.
 
 ## Test coverage
 
@@ -97,5 +108,9 @@ session.end()
 ```
 
 Schedule asynchronous chunks on the client thread and stop feeding them when the screen closes. The screen ticks the session and closes it when removed.
+
+Use `OpenUIScreen(onRenderErrors = { errors -> … })` to observe renderer diagnostics. The screen keeps the last successfully drawn subtree at the same layout width when measurement or drawing fails. Its retained controls stay inactive until recovery. The callback reports the active `render-error` diagnostics and clears them after a successful draw.
+
+The warehouse demo shows how to supply a `ToolProvider` through `OpenUISession(tools = …)`. The provider reads and writes in-memory stock, and the action plan refreshes the query after the write succeeds. The host handles the confirmation event and calls `applyPatch` with the completed heading update. [Demo provider and host wiring](fabric-mod/src/main/kotlin/com/openui/minecraft/fabric/DemoReplay.kt) · [OpenUI Lang program](fabric-mod/src/main/resources/assets/openui/demos/tools.oui)
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream MIT notices.

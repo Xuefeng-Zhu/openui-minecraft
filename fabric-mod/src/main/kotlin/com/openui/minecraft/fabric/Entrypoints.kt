@@ -73,8 +73,12 @@ public object OpenUIClient : ClientModInitializer {
         require(charsPerTick in 1..200)
         val replay = DemoReplay(demo.source(), charsPerTick)
         lateinit var screen: OpenUIScreen
-        val tools = if (demo == Demo.QUERY) queryDemoTools() else null
-        val session = OpenUISession(demoLibrary, tools = tools, onAction = { handleAction(client, screen, it) })
+        val onAction: (ActionEvent) -> Unit = { handleAction(client, screen, it) }
+        val session = when (demo) {
+            Demo.TOOLS -> toolsDemoSession(onAction)
+            Demo.QUERY -> OpenUISession(demoLibrary, tools = queryDemoTools(), onAction = onAction)
+            else -> OpenUISession(demoLibrary, onAction = onAction)
+        }
         screen = OpenUIScreen(session, onTick = replay::tick, status = replay::status)
         client.gui.setScreen(screen)
         return screen
@@ -83,7 +87,7 @@ public object OpenUIClient : ClientModInitializer {
     private fun openStream(client: Minecraft, uri: URI) {
         val stream = LiveStream(uri)
         lateinit var screen: OpenUIScreen
-        val session = OpenUISession(demoLibrary, onAction = { handleAction(client, screen, it) })
+        val session = liveCommandSession { handleAction(client, screen, it) }
         screen = OpenUIScreen(session, onTick = stream::tick, status = { stream.status(session.frame) }, onClose = stream::close)
         client.gui.setScreen(screen)
     }

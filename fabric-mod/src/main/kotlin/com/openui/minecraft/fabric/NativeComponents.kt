@@ -1,7 +1,9 @@
 package com.openui.minecraft.fabric
 
 import com.openui.lang.OpenUIArray
+import com.openui.lang.OpenUIElement
 import com.openui.lang.OpenUIValue
+import com.openui.minecraft.runtime.RenderNode
 
 internal fun registerDefaults(registry: MinecraftRendererRegistry): MinecraftRendererRegistry = registry.apply {
     register("Stack", ::stack)
@@ -29,6 +31,9 @@ internal fun registerDefaults(registry: MinecraftRendererRegistry): MinecraftRen
     register("Form", ::form)
     register("Table", ::table)
     register("Col") { it.text(it.string("label"), bold = true) }
+    register("BarChart", ::barChart)
+    register("LineChart", ::lineChart)
+    register("PieChart", ::pieChart)
     register("ListBlock", ::listBlock)
     register("ListItem", ::listItem)
     register("ProgressBar", ::progressBar)
@@ -45,7 +50,27 @@ private fun MinecraftRenderContext.gap(): Int = when (string("gap")) {
 }
 
 private fun stack(context: MinecraftRenderContext): MinecraftLayout = with(context) {
-    flow(children("children"), string("direction") == "row", gap())
+    stackFlow(stackChildren(node), string("direction") == "row", gap())
+}
+
+internal sealed interface StackChild {
+    data class Component(val node: RenderNode) : StackChild
+    data class Text(val value: String) : StackChild
+}
+
+internal fun stackChildren(node: RenderNode): List<StackChild> {
+    val bySlot = node.children.associateBy(RenderNode::slot)
+    return buildList {
+        fun collect(value: OpenUIValue, path: List<String>) {
+            when {
+                value is OpenUIElement -> bySlot[path]?.let { add(StackChild.Component(it)) }
+                value is OpenUIArray -> value.items.forEachIndexed { index, item -> collect(item, path + index.toString()) }
+                value.stringOrNull() != null || value.numberOrNull() != null || value.boolOrNull() != null ->
+                    add(StackChild.Text(value.display()))
+            }
+        }
+        node.element.props["children"]?.let { collect(it, listOf("children")) }
+    }
 }
 
 private fun card(context: MinecraftRenderContext): MinecraftLayout = with(context) {
