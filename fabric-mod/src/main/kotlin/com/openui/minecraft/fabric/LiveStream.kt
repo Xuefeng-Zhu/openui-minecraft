@@ -1,7 +1,10 @@
 package com.openui.minecraft.fabric
 
+import com.openui.lang.OpenUIErrorCode
+import com.openui.lang.OpenUIErrorSource
 import com.openui.lang.OpenUIValue
 import com.openui.minecraft.runtime.OpenUISession
+import com.openui.minecraft.runtime.RenderFrame
 import java.io.BufferedReader
 import java.io.IOException
 import java.net.URI
@@ -21,29 +24,48 @@ internal class LiveStream(uri: URI) : AutoCloseable {
     private val queue = ArrayBlockingQueue<Event>(64)
     @Volatile private var closed = false
     private val worker = Thread.ofVirtual().name("OpenUI HTTP stream").start { read(uri) }
-    private var message = "Live stream - connecting"
-    var done = false
-        private set
+    private var terminal: Event.End? = null
+    val done: Boolean get() = terminal != null
 
     fun tick(session: OpenUISession) {
-        if (closed || done) return
-        repeat(64) {
-            when (val event = queue.poll() ?: return) {
-                is Event.Delta -> {
-                    message = "Live stream - streaming"
-                    session.push(event.text)
-                }
-                is Event.End -> {
-                    done = true
-                    message = event.error?.let { "Live stream failed: $it" } ?: "Live stream - complete"
-                    session.end()
-                    return
-                }
+        if (closed || done || queue.isEmpty()) return
+        val batch = ArrayList<Event>()
+        queue.drainTo(batch)
+        val delta = buildString {
+            for (event in batch) {
+                if (event is Event.Delta) append(event.text)
             }
+        }
+        if (delta.isNotEmpty()) session.push(delta)
+
+        // The reader always publishes its terminal event last.
+        val end = batch.lastOrNull() as? Event.End ?: return
+        terminal = end
+        if (end.error == null) session.end() else session.failStream()
+    }
+
+    fun status(frame: RenderFrame): String {
+        val end = terminal ?: return if (frame.streaming) "Live stream - streaming" else "Live stream - connecting"
+        return when {
+            end.error != null -> "Live stream failed: ${end.error}"
+            frame.root == null -> missingRootDiagnostic(frame)
+            else -> "Live stream - complete"
         }
     }
 
-    fun status(): String = message
+    private fun missingRootDiagnostic(frame: RenderFrame): String {
+        val errors = frame.errors.filter { it.source == OpenUIErrorSource.Parser || it.source == OpenUIErrorSource.Runtime }
+        val error = errors.firstOrNull { it.statementId == "root" }
+            ?: errors.firstOrNull { it.code != OpenUIErrorCode.NoRoot }
+            ?: errors.firstOrNull()
+            ?: return "root [no-root]: No renderable root"
+        val detail = if (error.code == OpenUIErrorCode.UnknownComponent && error.component != null) {
+            "Unknown component ${error.component}"
+        } else {
+            error.message.lineSequence().first()
+        }
+        return "${error.statementId ?: "root"} [${error.code.wire}]: $detail"
+    }
 
     override fun close() {
         closed = true

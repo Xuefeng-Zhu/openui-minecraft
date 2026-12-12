@@ -26,6 +26,8 @@ public class RenderFrame internal constructor(
     public val state: OpenUIObject,
     public val stateDefaults: OpenUIObject,
     public val streaming: Boolean,
+    /** Whether the response can dispatch actions and run tools. */
+    public val actionsEnabled: Boolean,
     public val incomplete: Boolean,
     public val unresolved: List<String>,
     public val orphans: List<String>,

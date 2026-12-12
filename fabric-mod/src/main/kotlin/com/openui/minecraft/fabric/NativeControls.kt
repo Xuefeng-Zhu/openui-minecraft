@@ -36,7 +36,7 @@ internal fun MinecraftRenderContext.actionButton(label: String): MinecraftLayout
         }.build()
     }) {
         it.message = Component.literal(label)
-        it.active = !frame.streaming
+        it.active = frame.actionsEnabled
     }
 }
 

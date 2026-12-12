@@ -31,13 +31,17 @@ public class OpenUISession(
     private val onAction: (ActionEvent) -> Unit = {},
     private val onErrors: (List<OpenUIError>) -> Unit = {},
 ) : AutoCloseable {
+    private enum class StreamState { Ready, Streaming, Failed }
+
     private val frameListeners = LinkedHashSet<(RenderFrame) -> Unit>()
     private var store = Store().apply { initialize(OpenUIObject.Empty, persistedState) }
     private var text = StringBuilder()
     private var parser = library.parser.stream()
     private var message = MessageContent()
     private var parsed: ParseResult? = null
-    private var streaming = false
+    private var streamState = StreamState.Ready
+    private val streaming: Boolean get() = streamState == StreamState.Streaming
+    private val actionsEnabled: Boolean get() = streamState == StreamState.Ready
     private var parseFailure: OpenUIError? = null
     private var emittedErrors = emptyList<OpenUIError>()
     private val nodes = NodeTree(library.formNameProps)
@@ -60,7 +64,7 @@ public class OpenUISession(
 
     /** Current snapshot, updated synchronously after each owner-thread operation. */
     public var frame: RenderFrame = RenderFrame(
-        null, store.snapshot, OpenUIObject.Empty, false, true, emptyList(), emptyList(), emptyList(),
+        null, store.snapshot, OpenUIObject.Empty, false, true, true, emptyList(), emptyList(), emptyList(),
         emptyMap(), emptyMap(), emptyMap(), emptyMap(),
     )
         private set
@@ -74,12 +78,12 @@ public class OpenUISession(
         return AutoCloseable { frameListeners.remove(registration) }
     }
 
-    /** Appends a chunk, starting a fresh program if the previous stream ended. */
+    /** Appends a chunk, starting a fresh program if the previous stream ended or failed. */
     public fun push(chunk: String): RenderFrame {
         ensureOpen()
         if (!streaming) {
             newProgram()
-            streaming = true
+            streamState = StreamState.Streaming
             emitErrors(emptyList())
         }
         val start = text.length
@@ -93,9 +97,18 @@ public class OpenUISession(
     public fun end(): RenderFrame {
         ensureOpen()
         if (!streaming) return frame
-        streaming = false
+        streamState = StreamState.Ready
         // Batch canonicalization avoids the vendored streamer's malformed-input split divergence.
         readParse { library.parser.parse(MessageContent.extract(source)) }
+        return refresh()
+    }
+
+    /** Stops an interrupted stream at its preview and keeps its actions and tools disabled. */
+    public fun failStream(): RenderFrame {
+        ensureOpen()
+        if (streamState == StreamState.Failed) return frame
+        streamState = StreamState.Failed
+        invalidateMutations()
         return refresh()
     }
 
@@ -111,7 +124,7 @@ public class OpenUISession(
     /** Applies a completed §7 reply while keeping the state store and retained node identities. */
     public fun applyPatch(patch: String): RenderFrame {
         ensureOpen()
-        check(!streaming) { "End the current stream before applying a patch" }
+        check(actionsEnabled) { "Complete the current stream before applying a patch" }
         text = StringBuilder(mergeStatements(MessageContent.extract(source), MessageContent.extract(patch)))
         readParse { library.parser.parse(MessageContent.extract(source)) }
         reconcileMutations()
@@ -193,7 +206,7 @@ public class OpenUISession(
         validate: Boolean = shouldValidatePress(identity, actionProp),
     ): CompletionStage<Boolean> {
         ensureOpen()
-        if (streaming) return CompletableFuture.completedFuture(false)
+        if (!actionsEnabled) return CompletableFuture.completedFuture(false)
         val node = frame.node(identity) ?: return CompletableFuture.completedFuture(false)
         if (validate && !forms.validate(node.formIdentity, tree.byIdentity)) {
             refresh()
@@ -224,7 +237,7 @@ public class OpenUISession(
     public fun retryQuery(statementId: String): Boolean {
         ensureOpen()
         val result = parsed ?: return false
-        if (streaming || tools == null) return false
+        if (!actionsEnabled || tools == null) return false
         val started = queries.update(result, context(), true, System.nanoTime(), statementId)
         if (started) refresh()
         return started
@@ -240,7 +253,7 @@ public class OpenUISession(
             job()
             refresh()
         }
-        if (tools != null && !streaming && queries.hasDue(System.nanoTime())) refresh()
+        if (tools != null && actionsEnabled && queries.hasDue(System.nanoTime())) refresh()
         return frame
     }
 
@@ -261,7 +274,7 @@ public class OpenUISession(
     internal fun runMutation(id: String, completed: (Boolean) -> Unit) {
         val result = parsed
         val declaration = result?.mutationStatements?.firstOrNull { it.statementId == id }
-        if (streaming || result == null || declaration == null || mutations[id]?.result?.status == MutationResult.Status.Loading) {
+        if (!actionsEnabled || result == null || declaration == null || mutations[id]?.result?.status == MutationResult.Status.Loading) {
             completed(false)
             return
         }
@@ -290,7 +303,7 @@ public class OpenUISession(
         text = StringBuilder()
         parser = library.parser.stream()
         message = MessageContent()
-        streaming = false
+        streamState = StreamState.Ready
         parsed = null
         parseFailure = null
         store = Store().apply { initialize(OpenUIObject.Empty, persistedState) }
@@ -348,7 +361,7 @@ public class OpenUISession(
         val result = parsed
         val runtimeErrors = mutableListOf<OpenUIError>()
         if (result != null) {
-            queries.update(result, context(runtimeErrors::add), tools != null && !streaming, System.nanoTime())
+            queries.update(result, context(runtimeErrors::add), tools != null && actionsEnabled, System.nanoTime())
         }
         val root = result?.evaluateRoot(context(runtimeErrors::add))
         tree = nodes.build(root)
@@ -357,13 +370,13 @@ public class OpenUISession(
         val errors = (
             meta?.errors.orEmpty() + listOfNotNull(parseFailure) + runtimeErrors +
                 queryStates.values.mapNotNull { it.error } + mutations.values.mapNotNull { it.error } + actionErrors.values.flatten()
-            ).filterNot { streaming && it.code == OpenUIErrorCode.NoRoot }
+            ).filterNot { !actionsEnabled && it.code == OpenUIErrorCode.NoRoot }
         frame = RenderFrame(
-            tree.root, store.snapshot, result?.stateDeclarations ?: OpenUIObject.Empty, streaming,
-            meta?.incomplete ?: true, meta?.unresolved.orEmpty(), meta?.orphaned.orEmpty(), errors,
+            tree.root, store.snapshot, result?.stateDeclarations ?: OpenUIObject.Empty, streaming, actionsEnabled,
+            streamState == StreamState.Failed || meta?.incomplete != false, meta?.unresolved.orEmpty(), meta?.orphaned.orEmpty(), errors,
             queryStates, forms.errors(tree.byIdentity), tree.byIdentity, tree.byStatement,
         )
-        if (!streaming) emitErrors(errors)
+        if (actionsEnabled) emitErrors(errors)
         onFrame(frame)
         frameListeners.toList().forEach { it(frame) }
         return frame

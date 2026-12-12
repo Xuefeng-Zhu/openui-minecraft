@@ -84,7 +84,7 @@ public object OpenUIClient : ClientModInitializer {
         val stream = LiveStream(uri)
         lateinit var screen: OpenUIScreen
         val session = OpenUISession(demoLibrary, onAction = { handleAction(client, screen, it) })
-        screen = OpenUIScreen(session, onTick = stream::tick, status = stream::status, onClose = stream::close)
+        screen = OpenUIScreen(session, onTick = stream::tick, status = { stream.status(session.frame) }, onClose = stream::close)
         client.gui.setScreen(screen)
     }
 

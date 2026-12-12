@@ -1,8 +1,17 @@
 package com.openui.minecraft.fabric;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.openui.minecraft.runtime.OpenUISession;
 import com.openui.minecraft.runtime.QueryStatus;
 import com.openui.minecraft.runtime.RenderFrame;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import kotlin.Unit;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -19,7 +28,7 @@ public final class OpenUIClientGameTest implements FabricClientGameTest {
         context.runOnClient(client -> client.options.guiScale().set(2));
         dashboard(context);
         form(context);
-        retainsFocusedInput(context);
+        retainsFocusedInputDuringHttpBurst(context);
         retriesQuery(context);
         switchesTabsWithArrowKeys(context);
         context.setScreen(TitleScreen::new);
@@ -103,38 +112,89 @@ public final class OpenUIClientGameTest implements FabricClientGameTest {
         context.takeScreenshot("form-submitted");
     }
 
-    private static void retainsFocusedInput(ClientGameTestContext context) {
-        var screen = context.computeOnClient(client -> {
-            var view = new OpenUIScreen();
-            view.getSession().push("""
-                root = Stack([field, sibling])
-                $name = ""
-                field = Input("name", "Enter a name", "text", {}, $name)
-                """);
-            client.gui.setScreen(view);
-            return view;
+    private static void retainsFocusedInputDuringHttpBurst(ClientGameTestContext context) {
+        int burstSize = 48;
+        var release = new CountDownLatch(1);
+        HttpServer server;
+        try {
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                exchange.getResponseHeaders().set("Content-Type", "text/plain");
+                exchange.sendResponseHeaders(200, 0);
+                var body = exchange.getResponseBody();
+                body.write("""
+                    root = Stack([field, sibling])
+                    $name = ""
+                    field = Input("name", "Enter a name", "text", {}, $name)
+                    """.getBytes(StandardCharsets.UTF_8));
+                body.flush();
+                if (!release.await(15, TimeUnit.SECONDS)) throw new IOException("Client did not release the burst");
+                String burst = "sibling = Button(\"Preview\")\n".repeat(burstSize - 1)
+                    + "sibling = Button(\"New sibling\", @ToAssistant(\"Continue\"))";
+                body.write(burst.getBytes(StandardCharsets.UTF_8));
+            } catch (InterruptedException failure) {
+                Thread.currentThread().interrupt();
+            }
         });
-        var editor = context.computeOnClient(client -> {
-            expectWidgets(screen, 1);
-            return widget(screen, EditBox.class, "name");
-        });
-        click(context, screen, editor);
-        context.getInput().typeChars("Oak");
-        context.getInput().pressKey(InputConstants.KEY_LEFT);
-        context.runOnClient(client -> {
-            require(editor.getCursorPosition() == 2, "The left arrow did not move the caret");
-            screen.getSession().push("sibling = Button(\"New sibling\", @ToAssistant(\"Continue\"))\n");
-        });
-        context.waitFor(client -> screen.children().size() == 2, 20);
-        context.runOnClient(client -> {
-            expectWidgets(screen, 2);
-            require(widget(screen, EditBox.class, "name") == editor, "The input widget was replaced");
-            require(screen.getFocused() == editor && editor.isFocused(), "The streamed sibling stole focus");
-            require("Oak".equals(editor.getValue()), "The streamed sibling changed the typed text");
-            require(editor.getCursorPosition() == 2, "The streamed sibling moved the caret");
-        });
-        context.takeScreenshot("retained-sibling");
-        context.runOnClient(client -> screen.getSession().end());
+        server.start();
+        var uri = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
+        try (var stream = new LiveStream(uri)) {
+            var evaluations = new int[1];
+            var maxEvaluationsPerTick = new int[1];
+            var screen = context.computeOnClient(client -> {
+                var session = new OpenUISession();
+                session.subscribe(frame -> {
+                    evaluations[0]++;
+                    return Unit.INSTANCE;
+                });
+                var view = new OpenUIScreen(session, MinecraftRendererRegistry.Companion.defaults(), new OpenUITheme(),
+                    owner -> {
+                        int before = evaluations[0];
+                        stream.tick(owner);
+                        maxEvaluationsPerTick[0] = Math.max(maxEvaluationsPerTick[0], evaluations[0] - before);
+                        return Unit.INSTANCE;
+                    }, () -> stream.status(session.getFrame()), () -> {
+                        stream.close();
+                        return Unit.INSTANCE;
+                    });
+                client.gui.setScreen(view);
+                return view;
+            });
+            context.waitFor(client -> screen.children().size() == 1, 100);
+            var editor = context.computeOnClient(client -> widget(screen, EditBox.class, "name"));
+            click(context, screen, editor);
+            context.getInput().typeChars("Oak");
+            context.getInput().pressKey(InputConstants.KEY_LEFT);
+            context.runOnClient(client -> {
+                require(editor.getCursorPosition() == 2, "The left arrow did not move the caret");
+                evaluations[0] = 0;
+                maxEvaluationsPerTick[0] = 0;
+                release.countDown();
+            });
+            context.waitFor(client -> stream.getDone(), 100);
+            context.runOnClient(client -> {
+                var frame = screen.getSession().getFrame();
+                require(frame.getActionsEnabled() && "Stack".equals(frame.getRoot().getTypeName()),
+                    "The burst did not complete its root");
+                expectWidgets(screen, 2);
+                widget(screen, Button.class, "New sibling");
+                require(maxEvaluationsPerTick[0] <= 2 && evaluations[0] < burstSize,
+                    "The burst was evaluated too often: " + evaluations[0] + " frames, up to "
+                        + maxEvaluationsPerTick[0] + " per tick");
+                require(widget(screen, EditBox.class, "name") == editor, "The input widget was replaced");
+                require(screen.getFocused() == editor && editor.isFocused(), "The streamed sibling stole focus");
+                require("Oak".equals(editor.getValue()), "The streamed sibling changed the typed text");
+                require(editor.getCursorPosition() == 2, "The streamed sibling moved the caret");
+            });
+            context.takeScreenshot("retained-sibling");
+        } finally {
+            release.countDown();
+            server.stop(0);
+        }
     }
 
     private static void retriesQuery(ClientGameTestContext context) {

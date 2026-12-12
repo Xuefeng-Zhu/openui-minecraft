@@ -1,6 +1,6 @@
 # OpenUI for Minecraft
 
-OpenUI is a client-side Fabric mod that turns OpenUI Lang into native Minecraft screens. An `OpenUISession` evaluates each chunk as it arrives. The screen lays out the current tree and keeps existing controls in place while more content streams in.
+OpenUI is a client-side Fabric mod that turns OpenUI Lang into native Minecraft screens. The live HTTP reader combines queued deltas into one `OpenUISession` update per client tick and applies the final bytes before completing the response. The screen lays out the current tree and keeps existing controls in place while more content streams in.
 
 ## Try it
 
@@ -18,7 +18,7 @@ The status line identifies the bundled replays as offline. The dashboard pauses 
 
 ## Live HTTP input
 
-The client sends a GET request. For `text/event-stream`, each SSE event's `data` is a delta. Consecutive `data` lines in an event are joined with a newline. For line-delimited responses, the client reads each plain line as an OpenUI source line and adds a newline. Both formats accept JSON strings for exact deltas, including embedded newlines and partial words. EOF or a `[DONE]` marker completes the stream. Closing the screen cancels the read.
+The client sends a GET request. For `text/event-stream`, each SSE event's `data` is a delta. Consecutive `data` lines in an event are joined with a newline. For line-delimited responses, the client reads each plain line as an OpenUI source line and adds a newline. Both formats accept JSON strings for exact deltas, including embedded newlines and partial words. Clean EOF or a `[DONE]` marker completes the stream. On an HTTP transfer failure, the screen keeps the preview, reports the error in the status line, and leaves actions disabled. Reopen the stream command to retry. Closing the screen cancels the read.
 
 An SSE endpoint can send this response.
 
@@ -52,7 +52,7 @@ LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 SDL_VIDEODRIVER=x11 SDL_VIDEO_FORCE_EGL
   ./gradlew --no-daemon :fabric-mod:runClientGameTest
 ```
 
-The test task selects OpenGL in its isolated profile. SDL uses EGL to create Minecraft's sRGB window on Xvfb. Startup errors and failed assertions exit with a nonzero status without waiting for a dialog. The test opens the bundled replays from the title screen through the same opener as `/openui demo`. It checks the partial `Hel` greeting and completed dashboard, form validation and submission, and input identity, text, focus, and caret across a streamed sibling. It also clicks Retry after a failed query and checks tab selection and focus with the arrow keys.
+The test task selects OpenGL in its isolated profile. SDL uses EGL to create Minecraft's sRGB window on Xvfb. Startup errors and failed assertions exit with a nonzero status without waiting for a dialog. The test opens the bundled replays from the title screen through the same opener as `/openui demo`. It checks the partial `Hel` greeting and completed dashboard, form validation and submission, and input identity, text, focus, and caret through a burst of HTTP deltas. It also clicks Retry after a failed query and checks tab selection and focus with the arrow keys.
 
 The test writes PNGs to `fabric-mod/build/run/clientGameTest/screenshots/`. CI uploads them as the `minecraft-client-screenshots` artifact.
 
@@ -69,8 +69,9 @@ LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 SDL_VIDEODRIVER=x11 SDL_VIDEO_FORCE_EGL
 - Incremental evaluation, retained vanilla buttons and editors, vertical scrolling, and vanilla widget narration.
 - Native stacks, cards and headings, wrapped text, tags, separators, callouts, forms, tables, lists, and tabs. Focus a tab header and use the left or right arrow to switch tabs. The dashboard includes a Minecraft-specific `ProgressBar` component.
 - Single-line and multiline edits, cycling selects, checkbox and switch groups, two-way bindings, and form validation. The demo displays assistant and custom actions in local chat and asks for confirmation before opening HTTP(S) links.
-- Buttons become active when streaming ends. Primary submission actions validate their form. Secondary actions and local resets can run with empty required fields.
+- Action buttons become active after successful stream completion. Primary submission actions validate their form. Secondary actions and local resets can run with empty required fields.
 - Shared query requests, visible loading and retry, and patch reconciliation for mutation results and pending actions.
+- A completed live response with no renderable root shows the statement and diagnostic code in the status line. A renderable root keeps its valid children, and failed queries still offer Retry.
 - The default system prompt advertises the Minecraft renderer's components and child descriptors. Other catalog components, including charts, still parse and can show placeholder labels.
 
 ## Test coverage
