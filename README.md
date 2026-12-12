@@ -26,7 +26,7 @@ The client sends a GET request and chooses framing from the response's `Content-
 - `text/event-stream; openui-delta=json` decodes each event payload as one JSON string.
 - `application/x-ndjson` decodes each nonblank line as one JSON string. JSON strings carry exact deltas, including escaped newlines and partial words.
 
-Clean EOF completes any stream. SSE and NDJSON also accept an unquoted `[DONE]` marker. A malformed JSON delta or failed HTTP transfer keeps the preview, reports the error in the status line, and leaves actions disabled. Reopen the stream command to retry. Closing the screen cancels the read.
+SSE requires a `data: [DONE]` event. Clean EOF completes plain text and NDJSON. NDJSON also accepts an unquoted `[DONE]` marker. If SSE ends before `[DONE]`, a JSON delta is malformed, or the HTTP transfer fails, the preview stays visible with actions disabled and the status line reports the error. Reopen the stream command to retry. Closing the screen cancels the read.
 
 The built-in stream command has no registered tools. When an action or query needs one, the status line names the unavailable tool. Query defaults stay visible.
 

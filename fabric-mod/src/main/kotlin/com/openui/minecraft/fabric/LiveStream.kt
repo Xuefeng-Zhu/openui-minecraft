@@ -136,7 +136,8 @@ internal class LiveStream(uri: URI) : AutoCloseable {
                 line.startsWith("data:") -> data += line.substring(5).removePrefix(" ")
             }
         }
-        if (!closed) dispatch()
+        // EOF can terminate the last data line, but only [DONE] completes SSE.
+        if (!closed && dispatch()) throw IOException("SSE ended before [DONE]")
     }
 
     private fun readJsonLines(reader: BufferedReader) {

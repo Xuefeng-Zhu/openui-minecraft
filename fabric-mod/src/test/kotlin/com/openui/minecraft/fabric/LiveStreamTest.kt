@@ -55,6 +55,77 @@ class LiveStreamTest {
     }
 
     @Test
+    fun chunkedSseRequiresDoneBeforeEnablingTheReplacementProgram() {
+        val events = "data: ]]>openui:content?library=test\r\ndata: root = TextContent(\"Old version\")\r\n\r\n" +
+            "data: ]]>openui:content\r\ndata: root = Stack([greeting, submit])\r\ndata: greeting = TextContent(\"Caf\r\n\r\n" +
+            "data: é ✨\")\r\ndata: submit = Button(\"Send\", @ToAssistant(\"Send\"))\r\n\r\n" +
+            "data:\r\ndata: ]]>openui:context\r\ndata: hidden = TextContent(\"Internal\")\r\ndata: ]]>openui:end\r\n\r\n"
+        val actions = mutableListOf<String>()
+        var completions = 0
+        OpenUISession(
+            onFrame = { if (it.actionsEnabled) completions++ },
+            onAction = { actions += it.humanFriendlyMessage },
+        ).use { session ->
+            fun deliver(ending: String, closeConnection: Boolean = false) {
+                withServer("text/event-stream", { body ->
+                    for (byte in (events + ending).toByteArray(Charsets.UTF_8)) {
+                        body.write(byte.toInt())
+                        body.flush()
+                    }
+                }, closeConnection = closeConnection) { uri ->
+                    LiveStream(uri).use { stream ->
+                        await { stream.tick(session); stream.done }
+                        stream.tick(session)
+                        assertEquals("Café ✨", text(session))
+                        assertNull(session.frame.node("hidden"))
+                        assertTrue(session.frame.orphans.isEmpty())
+                        assertTrue(session.frame.errors.isEmpty())
+                        assertFalse(session.frame.streaming)
+                        val expected = if (ending.isEmpty()) "Live stream failed: SSE ended before [DONE]"
+                            else "Live stream - complete"
+                        assertEquals(expected, stream.status(session.frame))
+                    }
+                }
+            }
+
+            deliver("")
+            assertEquals(0, completions)
+            assertTrue(session.frame.incomplete)
+            assertFalse(session.frame.actionsEnabled)
+            val preview = checkNotNull(session.frame.node("submit"))
+            assertFalse(session.press(preview.identity, "Send").toCompletableFuture().join())
+            assertTrue(actions.isEmpty())
+
+            deliver("data: [DONE]\r\n\r\n")
+            assertEquals(1, completions)
+            assertTrue(session.frame.actionsEnabled)
+
+            deliver("data: [DONE]", closeConnection = true)
+            assertEquals(2, completions)
+            assertTrue(session.frame.actionsEnabled)
+            val submit = checkNotNull(session.frame.node("submit"))
+            assertTrue(session.press(submit.identity, "Send").toCompletableFuture().join())
+            assertEquals(listOf("Send"), actions)
+        }
+    }
+
+    @Test
+    fun jsonSseKeepsTheLastPendingDeltaOnPrematureEof() {
+        withServer("text/event-stream; openui-delta=json", {
+            it.writeIrregularly("data: \"root = TextContent(\\\"Café ✨\\\")\"")
+        }) { uri ->
+            OpenUISession().use { session ->
+                LiveStream(uri).use { stream ->
+                    await { stream.tick(session); stream.done }
+                    assertEquals("Café ✨", session.frame.root?.props?.get("text")?.stringOrNull())
+                    assertEquals("Live stream failed: SSE ended before [DONE]", stream.status(session.frame))
+                    assertFalse(session.frame.actionsEnabled)
+                }
+            }
+        }
+    }
+
+    @Test
     fun rawTransportsPreserveQuotedSourceAndNewlines() {
         val plain = "root = TextContent(\r\n\"hello\"\r\n)"
         val sse = "data: root = TextContent(\ndata:\n\ndata: \"hello\"\ndata:\n\ndata: )\n\ndata: [DONE]\n\n"
@@ -239,11 +310,18 @@ class LiveStreamTest {
     private fun text(session: OpenUISession) =
         session.frame.node("greeting")?.element?.props?.get("text")?.stringOrNull()
 
-    private fun withServer(type: String, serve: (OutputStream) -> Unit, responseLength: Long = 0, run: (URI) -> Unit) {
+    private fun withServer(
+        type: String,
+        serve: (OutputStream) -> Unit,
+        responseLength: Long = 0,
+        closeConnection: Boolean = false,
+        run: (URI) -> Unit,
+    ) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->
             exchange.use {
                 it.responseHeaders.set("Content-Type", type)
+                if (closeConnection) it.responseHeaders.set("Connection", "close")
                 it.sendResponseHeaders(200, responseLength)
                 it.responseBody.use(serve)
             }
