@@ -84,7 +84,6 @@ public class OpenUISession(
         if (!streaming) {
             newProgram()
             streamState = StreamState.Streaming
-            emitErrors(emptyList())
         }
         val start = text.length
         text.append(chunk)
@@ -99,7 +98,7 @@ public class OpenUISession(
         if (!streaming) return frame
         streamState = StreamState.Ready
         // Batch canonicalization avoids the vendored streamer's malformed-input split divergence.
-        readParse { library.parser.parse(MessageContent.extract(source)) }
+        readParse(finalizing = true) { library.parser.parse(MessageContent.extract(source)) }
         return refresh()
     }
 
@@ -161,11 +160,14 @@ public class OpenUISession(
     public fun evaluateSetValue(step: ActionStep.SetState): OpenUIValue =
         parsed?.evaluate(step.valueAst, context()).orNullValue()
 
+    private fun fieldReady(node: RenderNode): Boolean =
+        actionsEnabled || parsed?.isOpenComponent(node.element.componentId) == false
+
     /** Registers a visible field so untouched values participate in form validation. */
     public fun mountField(identity: NodeIdentity, spec: FieldSpec): Boolean {
         ensureOpen()
         val node = frame.node(identity) ?: return false
-        if (forms.field(node, spec) == null) return false
+        if (!fieldReady(node) || forms.field(node, spec) == null) return false
         forms.mount(identity, spec)
         return true
     }
@@ -178,6 +180,7 @@ public class OpenUISession(
     public fun editField(identity: NodeIdentity, spec: FieldSpec, value: OpenUIValue): Boolean {
         ensureOpen()
         val node = frame.node(identity) ?: return false
+        if (!fieldReady(node)) return false
         val field = forms.field(node, spec) ?: return false
         forms.mount(identity, spec)
         forms.check(identity)
@@ -197,7 +200,7 @@ public class OpenUISession(
 
     /**
      * Dispatches the visible component's action prop. A missing plan sends [label] as a
-     * conversation event. Buttons follow the form validation rules for their variant and action.
+     * conversation event. Buttons follow the form validation rules for their action.
      */
     public fun press(
         identity: NodeIdentity,
@@ -224,9 +227,11 @@ public class OpenUISession(
     private fun shouldValidatePress(identity: NodeIdentity, actionProp: String): Boolean {
         if (identity.componentType != "Button") return true
         val props = frame.node(identity)?.element?.props ?: return true
-        val variant = props["variant"]?.stringOrNull().orEmpty().ifEmpty { "primary" }
-        if (variant != "primary") return false
         val plan = props[actionProp] as? OpenUIActionPlanValue ?: return true
+        // The bundled form convention uses Cancel with a single cancellation message.
+        val message = (plan.steps.singleOrNull() as? ActionStep.ContinueConversation)?.message
+        if (props["label"]?.stringOrNull().equals("Cancel", ignoreCase = true) &&
+            message?.substringBefore(' ').equals("Cancel", ignoreCase = true)) return false
         return plan.steps.any { step ->
             step is ActionStep.ContinueConversation || step is ActionStep.Custom ||
                 (step is ActionStep.Run && step.refType == RefType.Mutation)
@@ -237,7 +242,7 @@ public class OpenUISession(
     public fun retryQuery(statementId: String): Boolean {
         ensureOpen()
         val result = parsed ?: return false
-        if (!actionsEnabled || tools == null) return false
+        if (!actionsEnabled) return false
         val started = queries.update(result, context(), true, System.nanoTime(), statementId)
         if (started) refresh()
         return started
@@ -311,6 +316,7 @@ public class OpenUISession(
         forms.clear()
         queries.clear()
         nodes.clear()
+        emitErrors(emptyList())
     }
 
     private fun invalidateMutations() {
@@ -336,7 +342,7 @@ public class OpenUISession(
         stopped.forEach { it(false) }
     }
 
-    private fun readParse(parse: () -> ParseResult) {
+    private fun readParse(finalizing: Boolean = false, parse: () -> ParseResult) {
         parseFailure = library.setupError
         if (parseFailure != null) return
         try {
@@ -345,6 +351,7 @@ public class OpenUISession(
             if (!streaming && meta.statementCount == 0 && text.isNotBlank()) {
                 parseFailure = OpenUIError(OpenUIErrorSource.Parser, OpenUIErrorCode.ParseFailed, "Response contains no statements")
             }
+            if (streaming || finalizing) store.discardMissingDefaults(result.stateDeclarations)
             store.initialize(result.stateDeclarations, OpenUIObject.Empty)
             queries.bind(result.queryStatements)
             parsed = result
@@ -362,7 +369,7 @@ public class OpenUISession(
         val result = parsed
         val runtimeErrors = mutableListOf<OpenUIError>()
         if (result != null) {
-            queries.update(result, context(runtimeErrors::add), tools != null && actionsEnabled, System.nanoTime())
+            queries.update(result, context(runtimeErrors::add), actionsEnabled, System.nanoTime())
         }
         val root = result?.evaluateRoot(context(runtimeErrors::add))
         tree = nodes.build(root)

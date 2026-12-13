@@ -242,6 +242,10 @@ public class ParseResult internal constructor(private val library: Library, buil
 
     internal val program: Program get() = built
 
+    /** Whether a streamed call still lacks its own closing parenthesis. */
+    @OpenUIInternalApi
+    public fun isOpenComponent(id: String?): Boolean = id != null && id in built.openComponentIds
+
     /** Whether the program has an entry that renders a component (lang-core `root` or `rootExpression`). */
     public val hasRoot: Boolean get() = built.root != null || built.rootExpression != null
     public val meta: Meta get() = built.meta

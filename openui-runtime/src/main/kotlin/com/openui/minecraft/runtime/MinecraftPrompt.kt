@@ -22,7 +22,12 @@ internal fun minecraftPromptSpec(spec: OpenUIObject, supported: Set<String>): Op
             union.value.split(" | ").filter(supported::contains).joinToString(" | ").ifEmpty { union.value }
         }
         val displayed = entry.with("signature" to OpenUIValue.of(signature))
-        name to if (name == "Tag") {
+        name to if (name == "Stack" || name == "Card") {
+            displayed.with(
+                "signature" to OpenUIValue.of(signature.substringBefore(", align?") + ")"),
+                "description" to OpenUIValue.of("Arrange children in a column or a row. Narrow rows become columns."),
+            )
+        } else if (name == "Tag") {
             displayed.with(
                 "signature" to OpenUIValue.of(signature.replace("icon?: Icon", "icon?: null")),
                 "description" to OpenUIValue.of("Styled tag with a size and variant."),

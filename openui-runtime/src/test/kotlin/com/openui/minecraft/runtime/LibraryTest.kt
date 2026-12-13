@@ -55,7 +55,7 @@ internal class LibraryTest {
         val library = RuntimeLibrary.default()
         val slot = ComponentSpec("InventorySlot", "InventorySlot()", "Slot",
             OpenUIValue.fromJson("""{"type":"object","properties":{}}""") as OpenUIObject)
-        for (name in listOf("inventorySlot", "_Inventory", "Action", "Query", "Mutation", "Stack")) {
+        for (name in listOf("inventorySlot", "_Inventory", "Action", "Query", "Mutation", "Stack", "Sum", "Each", "Set", "ToAssistant")) {
             assertFailsWith<IllegalArgumentException> { library.withComponent(slot.copy(name = name)) }
         }
         val extended = library.withComponent(slot)
@@ -80,6 +80,11 @@ internal class LibraryTest {
         for (type in listOf("Stack", "ImageGallery", "Slider", "Tabs", "TabItem", "Form", "SelectItem", "CheckBoxItem", "SwitchItem", "Col",
             "BarChart", "LineChart", "PieChart", "Series")) {
             assertContains(prompt, "$type(")
+        }
+        for (layout in listOf("Stack", "Card")) {
+            val signature = prompt.lineSequence().first { it.startsWith("$layout(") }
+            assertTrue("gap?" in signature)
+            assertFalse(listOf("align?", "justify?", "wrap?").any { it in signature })
         }
         for (type in listOf("AreaChart", "Icon", "EditableTable", "FollowUpItem")) {
             assertFalse(Regex("\\b$type\\b").containsMatchIn(prompt), type)

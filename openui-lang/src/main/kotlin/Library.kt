@@ -31,6 +31,9 @@ public class Library private constructor(
 ) {
     internal val enrich: EnrichErrors = EnrichErrors(schema?.get("\$defs") as? OpenUIObject, paramMap.components.keys.toList())
 
+    /** Reserved and registered calls take precedence over extension components. */
+    public fun isCallName(name: String): Boolean = Builtins.isReservedCall(name) || name in paramMap.callDefs
+
     /** Catalog component names, in `$defs` order. */
     public val componentNames: List<String> = paramMap.components.keys.toList()
 

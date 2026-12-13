@@ -27,6 +27,7 @@ internal class Program(
     @JvmField val stateDeclarations: OpenUIObject,
     @JvmField val queryStatements: List<QueryStatementInfo>,
     @JvmField val mutationStatements: List<MutationStatementInfo>,
+    val openComponentIds: Set<String> = emptySet(),
 ) {
     val queryById: Map<String, QueryStatementInfo> = LinkedHashMap<String, QueryStatementInfo>().also { m ->
         for (q in queryStatements) if (!m.containsKey(q.statementId)) m[q.statementId] = q
@@ -57,8 +58,8 @@ internal object Parser {
      * Parse one split statement and stamp its component ids (lang-core buildResult stamps each
      * statement expression once: its own call gets the statement's name, the nth inner one `name.n`).
      */
-    fun parseStatement(raw: RawStmt): Statement {
-        val parsed = ExpressionParser.parseExpression(raw.tokens)
+    fun parseStatement(raw: RawStmt, sourceEnd: Int = Int.MAX_VALUE, openCalls: MutableList<AstNode.Comp>? = null): Statement {
+        val parsed = ExpressionParser.parseExpression(raw.tokens, sourceEnd, openCalls)
         val expr = parsed.expr
         var n = 0
         Ast.walk(expr) { node -> if (isComponentCall(node)) (node as AstNode.Comp).cid = if (node === expr) raw.id else "${raw.id}.${n++}" }
@@ -280,7 +281,8 @@ internal object Parser {
     }
 
     /** lang-core parser.ts: buildResult. `stmtMap` is in first-insertion order (JS Map.set). */
-    fun buildResult(stmtMap: LinkedHashMap<String, Statement>, wasIncomplete: Boolean, stmtCount: Int, library: Library, partialRef: PartialRef?): Program {
+    fun buildResult(stmtMap: LinkedHashMap<String, Statement>, wasIncomplete: Boolean, stmtCount: Int, library: Library, partialRef: PartialRef?,
+                    openComponentIds: Set<String> = emptySet()): Program {
         val entry = pickEntry(stmtMap, library.rootName)
         val syms = HashMap<String, AstNode>()
         for ((id, stmt) in stmtMap) syms[id] = stmt.expr
@@ -310,7 +312,7 @@ internal object Parser {
         val stateObj = ObjectBuilder(extracted.state.size)
         for ((k, v) in extracted.state) stateObj.set(k, v)
         return Program(library, root, rootExpression, Meta(wasIncomplete, ArrayList(LinkedHashSet(ctx.unres)), orphaned, stmtCount, ctx.errors),
-            stateObj.build(false), extracted.queries, extracted.mutations)
+            stateObj.build(false), extracted.queries, extracted.mutations, openComponentIds)
     }
 
     /** lang-core parser.ts: parse, over already preprocessed text. */

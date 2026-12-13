@@ -136,6 +136,8 @@ Schedule asynchronous chunks on the client thread and stop feeding them when the
 
 Use `OpenUIScreen(onRenderErrors = { errors -> … })` to observe renderer diagnostics. The screen keeps the last successfully drawn subtree at the same layout width when measurement or drawing fails. Its retained controls stay inactive until recovery. The callback reports the active `render-error` diagnostics and clears them after a successful draw.
 
+Unfinished field calls stay read-only while their name or binding can still change. A completed field can accept edits while later siblings stream in. Form submissions and mutation writes validate mounted fields regardless of button style. The bundled Cancel convention uses a button labeled `Cancel` with a single `@ToAssistant` message starting with the word `Cancel`. Hosts can pass `validate = false` for other explicit cancellation actions.
+
 The warehouse demo shows how to supply a `ToolProvider` through `OpenUISession(tools = …)`. The provider reads and writes in-memory stock, and the action plan refreshes the query after the write succeeds. The host handles the confirmation event and calls `applyPatch` with the completed heading update. [Demo provider and host wiring](fabric-mod/src/main/kotlin/com/openui/minecraft/fabric/DemoReplay.kt) · [OpenUI Lang program](fabric-mod/src/main/resources/assets/openui/demos/tools.oui)
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream MIT notices.

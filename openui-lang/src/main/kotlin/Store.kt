@@ -21,6 +21,11 @@ public class Store {
         snap = b.build(false)
     }
 
+    /** Forget discarded preview defaults, preserving persisted and user-written values. */
+    public fun discardMissingDefaults(defaults: OpenUIObject) {
+        if (pristine.removeIf { key -> defaults[key] == null && state.remove(key) != null }) rebuild()
+    }
+
     private fun absent(v: OpenUIValue?): OpenUIValue = v ?: OpenUIValue.UNDEFINED
 
     /**

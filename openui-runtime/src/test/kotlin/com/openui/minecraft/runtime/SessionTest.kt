@@ -20,15 +20,18 @@ internal class SessionTest {
     private val library = RuntimeLibrary.default()
 
     @Test
-    fun nativeButtonsGateStreamingAndValidateOnlyPrimarySubmissions() {
+    fun nativeButtonsGateStreamingAndValidateSubmissionsRegardlessOfStyle() {
         val events = mutableListOf<ActionEvent>()
         OpenUISession(onAction = events::add).use { session ->
             session.push(
                 """
-                root = Form("contact", Buttons([cancel, reset, submit]), [FormControl("Name", name)])
+                root = Form("contact", Buttons([cancel, reset, submit, send, write]), [FormControl("Name", name)])
                 name = Input("name", "", "text", {required: true})
                 cancel = Button("Cancel", Action([@ToAssistant("Cancel")]), "secondary")
                 reset = Button("Reset", Action([@Reset(${'$'}draft)]))
+                send = Button("Send", @ToAssistant("save"), "secondary")
+                write = Button("Save", @Run(save), "secondary")
+                save = Mutation("save", {})
                 submit = Button("Submit", Action([@ToAssistant("Submit")]))
                 ${'$'}draft = "original"
                 """.trimIndent(),
@@ -46,6 +49,11 @@ internal class SessionTest {
             assertTrue(press("reset"))
             assertEquals("original", session.frame.state["\$draft"]?.stringOrNull())
             assertFalse(press("submit"))
+            assertFalse(press("send"))
+            val write = assertNotNull(session.frame.node("write")).identity
+            val result = session.press(write, "Save").toCompletableFuture()
+            assertTrue(result.isDone)
+            assertFalse(result.join())
             assertEquals(listOf("Cancel"), events.map { it.humanFriendlyMessage })
         }
     }

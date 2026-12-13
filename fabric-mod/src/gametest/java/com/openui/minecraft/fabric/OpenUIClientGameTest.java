@@ -175,6 +175,7 @@ public final class OpenUIClientGameTest implements FabricClientGameTest {
         form(context);
         retainsFocusedInputDuringHttpBurst(context);
         retainsLastGoodComponentOnRenderFailure(context);
+        retriesFailedWidgets(context);
         mixedStackChildren(context);
         updatesChartsAndKeepsTableAcrossPatch(context);
         retriesQuery(context);
@@ -448,6 +449,51 @@ public final class OpenUIClientGameTest implements FabricClientGameTest {
         }
         context.runOnClient(client -> screen.getSession().applyPatch("root = TextContent(\"fixed\")"));
         context.waitFor(client -> "fixed".equals(painted[0]) && reports.getLast().isEmpty(), 100);
+    }
+
+    private static void retriesFailedWidgets(ClientGameTestContext context) {
+        for (var phase : List.of("update", "draw")) {
+            var reports = new ArrayList<List<OpenUIError>>();
+            var failed = new boolean[1];
+            var view = context.computeOnClient(client -> {
+                var session = new OpenUISession();
+                session.load("root = TextContent(\"test\")");
+                var registry = MinecraftRendererRegistry.Companion.defaults().register("TextContent", render ->
+                    render.widget(20, () -> new EditBox(render.getFont(), render.getWidth(), 20, Component.literal("Test")) {
+                        @Override
+                        public void extractWidgetRenderState(net.minecraft.client.gui.GuiGraphicsExtractor graphics) {
+                            if ("draw".equals(phase) && !failed[0]) {
+                                failed[0] = true;
+                                throw new IllegalStateException(phase);
+                            }
+                            super.extractWidgetRenderState(graphics);
+                        }
+                    }, widget -> {
+                        if ("update".equals(phase) && !failed[0]) {
+                            failed[0] = true;
+                            throw new IllegalStateException(phase);
+                        }
+                        return Unit.INSTANCE;
+                    }));
+                var screen = new OpenUIScreen(session, registry, new OpenUITheme(), owner -> Unit.INSTANCE,
+                    () -> "", () -> Unit.INSTANCE, errors -> {
+                        reports.add(errors);
+                        return Unit.INSTANCE;
+                    });
+                client.gui.setScreen(screen);
+                return screen;
+            });
+            context.waitFor(client -> reports.size() >= 2, 100);
+            context.runOnClient(client -> {
+                require(reports.size() == 2 && reports.getFirst().size() == 1 && reports.getLast().isEmpty(),
+                    "Expected one widget error and a recovery");
+                var error = reports.getFirst().getFirst();
+                require(error.getCode() == OpenUIErrorCode.RenderError && "root".equals(error.getStatementId())
+                    && error.getMessage().contains(phase), "Missing widget failure details");
+                require(view.children().stream().anyMatch(child -> child instanceof EditBox box && box.active),
+                    "Recovered editor is disabled");
+            });
+        }
     }
 
     private static void switchesTabsWithArrowKeys(ClientGameTestContext context) {

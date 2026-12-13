@@ -346,7 +346,13 @@ internal object Evaluator {
         is AstNode.StateRef -> s.getState(node.name)
         is AstNode.Ref -> s.resolveRef(node.name, scope, depth)
         is AstNode.RuntimeRef -> s.resolveRef(node.name, scope, depth)
-        is AstNode.Arr -> Values.array(Array(node.elArray.size) { evaluate(node.elArray[it], false, scope, depth + 1, s) })
+        is AstNode.Arr -> {
+            val items = ArrayList<Lowered>(node.elArray.size)
+            for (item in node.elArray) {
+                if (item !is AstNode.Ph) items.add(evaluate(item, false, scope, depth + 1, s))
+            }
+            Values.array(items)
+        }
         is AstNode.Obj -> obj(node, scope, depth, s)
         is AstNode.Comp -> EvaluatorCalls.comp(node, sc, scope, depth, s)
         is AstNode.BinOp -> binary(node, scope, depth, s)
@@ -404,14 +410,14 @@ internal object Evaluator {
     /** Member access: own fields only; an array plucks the field from each item (`length` is its count). */
     private fun member(node: AstNode.Member, scope: Scope, depth: Int, s: EvalScratch): Lowered {
         val obj = evaluate(node.obj, false, scope, depth + 1, s)
-        if (JsCoercion.isNullish(obj)) return Lowered.NULL
+        if (Values.isElement(obj) || JsCoercion.isNullish(obj)) return Lowered.NULL
         if (JsCoercion.isArray(obj)) {
             val n = JsCoercion.arrayLength(obj)
             if (node.field == "length") return OpenUIValue.Num(n.toDouble()).lw()
             s.work(n)
             return Values.array(Array(n) {
                 val item = JsCoercion.arrayItem(obj, it)
-                val v = if (JsCoercion.isNullish(item)) null else OwnProperties.get(item, node.field)
+                val v = if (Values.isElement(item) || JsCoercion.isNullish(item)) null else OwnProperties.get(item, node.field)
                 if (v == null || JsCoercion.isNullish(v)) Lowered.NULL else v
             })
         }
@@ -421,7 +427,7 @@ internal object Evaluator {
     private fun index(node: AstNode.Index, scope: Scope, depth: Int, s: EvalScratch): Lowered {
         val obj = evaluate(node.obj, false, scope, depth + 1, s)
         val idx = evaluate(node.index, false, scope, depth + 1, s)
-        if (JsCoercion.isNullish(obj) || JsCoercion.isNullish(idx)) return Lowered.NULL
+        if (Values.isElement(obj) || JsCoercion.isNullish(obj) || JsCoercion.isNullish(idx)) return Lowered.NULL
         val key = if (JsCoercion.isArray(obj)) JsCoercion.numToStr(JsCoercion.toNumber(idx)) else JsCoercion.toJsString(idx)
         return OwnProperties.get(obj, key) ?: Lowered.UNDEFINED
     }
@@ -485,7 +491,14 @@ internal object Evaluator {
             is AstNode.Arr -> { val els = subAll(node.elArray, v, value, memo, depth, s); if (els === node.elArray) node else AstNode.Arr(els, sh) }
             is AstNode.Obj -> { val vals = subAll(node.valueArray, v, value, memo, depth, s); if (vals === node.valueArray) node else AstNode.Obj(node.keyArray, vals, sh) }
             is AstNode.Comp -> {
-                val args = subAll(node.argArray, v, value, memo, depth, s)
+                // A nested Each binds its variable only inside its template.
+                val binder = node.argArray.getOrNull(1)
+                val shadows = node.name == "Each" && ((binder is AstNode.Str && binder.value == v) ||
+                    (binder is AstNode.Ref && binder.name == v))
+                val args = if (shadows) {
+                    val collection = sub(node.argArray[0], v, value, memo, depth, s)
+                    if (collection === node.argArray[0]) node.argArray else node.argArray.copyOf().also { it[0] = collection }
+                } else subAll(node.argArray, v, value, memo, depth, s)
                 val mv = node.mappedValues
                 val mapped = if (mv == null) null else subAll(mv, v, value, memo, depth, s)
                 if (args === node.argArray && mapped === mv) node

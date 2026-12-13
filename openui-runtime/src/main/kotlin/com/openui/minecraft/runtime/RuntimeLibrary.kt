@@ -37,7 +37,7 @@ public class RuntimeLibrary private constructor(
     public fun withComponent(component: ComponentSpec): RuntimeLibrary {
         val name = component.name
         require(name.matches(Regex("[A-Z][A-Za-z0-9_]*"))) { "Invalid component name: $name" }
-        require(name !in setOf("Action", "Query", "Mutation")) { "Reserved name: $name" }
+        require(!parser.isCallName(name) && name !in functions) { "Reserved name: $name" }
         val schema = spec["schema"] as? OpenUIObject ?: OpenUIObject.Empty
         val definitions = schema["\$defs"] as? OpenUIObject ?: OpenUIObject.Empty
         val components = spec["components"] as? OpenUIObject ?: OpenUIObject.Empty

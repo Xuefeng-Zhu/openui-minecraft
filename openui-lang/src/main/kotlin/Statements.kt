@@ -70,6 +70,7 @@ internal object Statements {
             val expr = TokenList(16)
             var depth = 0
             var ternary = 0
+            var awaitingElse = false
             while (pos < n && tokens.kind(pos) != TokenKind.EOF) {
                 val tt = tokens.kind(pos)
                 if (tt == TokenKind.Newline && depth <= 0 && ternary <= 0) {
@@ -79,14 +80,15 @@ internal object Statements {
                         peekFrom = peek
                         peekKind = if (peek < n) tokens.kind(peek) else TokenKind.EOF
                     }
-                    if (peekKind == TokenKind.Question || (peekKind == TokenKind.Colon && ternary > 0)) { pos++; continue }
+                    if (peekKind == TokenKind.Question || awaitingElse) { pos++; continue }
                     break
                 }
                 if (tt == TokenKind.Newline) { pos++; continue }
+                awaitingElse = tt == TokenKind.Colon && depth == 0 && ternary > 0
                 if (tt == TokenKind.LParen || tt == TokenKind.LBrack || tt == TokenKind.LBrace) depth++
                 else if ((tt == TokenKind.RParen || tt == TokenKind.RBrack || tt == TokenKind.RBrace) && depth > 0) depth--
                 else if (tt == TokenKind.Question && depth == 0) ternary++
-                else if (tt == TokenKind.Colon && depth == 0 && ternary > 0) ternary--
+                else if (awaitingElse) ternary--
                 expr.add(tt, tokens.value(pos), tokens.start(pos))
                 pos++
             }

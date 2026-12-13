@@ -10,7 +10,7 @@ internal enum class TokenKind {
 /**
  * lang-core parser/tokens.ts: `Token[]`, stored as parallel arrays (kind, value, source offset).
  * `value` is a String for Str/Ident/Type/StateVar/BuiltinCall and a Double for Num; `start` is set
- * on identifiers, state variables, newlines and EOF (-1 elsewhere).
+ * on identifiers, state variables, closing parentheses, newlines and EOF (-1 elsewhere).
  */
 internal class TokenList(capacity: Int) {
     private var kinds = arrayOfNulls<TokenKind>(if (capacity < 8) 8 else capacity)

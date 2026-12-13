@@ -30,10 +30,11 @@ public class OpenUIScreen @JvmOverloads constructor(
     private val onClose: () -> Unit = {},
     private val onRenderErrors: (List<OpenUIError>) -> Unit = {},
 ) : Screen(Component.literal("OpenUI")) {
-    private data class PositionedWidget(val widget: AbstractWidget, val top: Int, val identity: Any)
+    private data class PositionedWidget(val widget: AbstractWidget, val top: Int, val identity: Any, val owner: NodeIdentity?)
     private data class RetryControl(val id: String)
     private val widgets = RetainedWidgets<Any, AbstractWidget>()
-    private val failedWidgets = mutableSetOf<AbstractWidget>()
+    private val failedActivity = mutableMapOf<AbstractWidget, Boolean>()
+    private val widgetErrors = linkedMapOf<Any, OpenUIError>()
     private val retainedWidgetActivity = mutableMapOf<AbstractWidget, Boolean>()
     private var lastRoot: MinecraftLayout? = null
     private val lastPainted = mutableMapOf<NodeIdentity, MinecraftLayout>()
@@ -112,19 +113,17 @@ public class OpenUIScreen @JvmOverloads constructor(
             layout?.let { paint(it, graphics, left, top - scroll) }
             // A painter may reject its layout after measurement. Restore its retained controls too.
             if (pending != null) flushFrame()
-            positioned.forEach { (widget) ->
+            positioned.forEach { (widget, _, key, owner) ->
                 if (widget.y + widget.height <= top || widget.y >= bottom) return@forEach
-                if (widget !in failedWidgets) {
-                    try {
-                        widget.extractRenderState(graphics)
-                    } catch (failure: Exception) {
-                        failedWidgets += widget
-                        widget.active = false
-                        if (widget === focused) clearFocus()
-                        rendererLog.warn("Could not draw an OpenUI widget", failure)
-                    }
-                }
-                if (widget in failedWidgets) {
+                try {
+                    failedActivity.remove(widget)?.let { widget.active = it }
+                    widget.extractRenderState(graphics)
+                    widgetErrors.remove(key)
+                } catch (failure: Exception) {
+                    failedActivity[widget] = widget.active
+                    widget.active = false
+                    if (widget === focused) clearFocus()
+                    widgetFailure(key, owner, "draw", failure)
                     graphics.text(font, "[Control unavailable]", widget.x, widget.y, theme.error, false)
                 }
             }
@@ -215,11 +214,13 @@ public class OpenUIScreen @JvmOverloads constructor(
         val content = frame.tree?.let { measure(frame, it, contentWidth) }
         layout = withQueryFeedback(frame, content)
         val arranged = mutableListOf<PositionedWidget>()
-        layout?.let { arrange(it, left, 0, contentWidth, arranged) }
+        val controls = mutableSetOf<Any>()
+        layout?.let { arrange(it, left, 0, contentWidth, arranged, controls) }
+        widgetErrors.keys.retainAll(controls)
         widgets.finish(::addWidget) { widget ->
             if (focused === widget) clearFocus()
             removeWidget(widget)
-            failedWidgets.remove(widget)
+            failedActivity.remove(widget)
             retainedWidgetActivity.remove(widget)
         }
         positioned = arranged
@@ -306,8 +307,17 @@ public class OpenUIScreen @JvmOverloads constructor(
         rendererLog.warn("Could not render OpenUI component {}", id.componentType, failure)
     }
 
+    private fun widgetFailure(key: Any, owner: NodeIdentity?, phase: String, failure: Exception) {
+        if (key in widgetErrors) return
+        widgetErrors[key] = OpenUIError(OpenUIErrorSource.Runtime, OpenUIErrorCode.RenderError,
+            "Widget $phase failed: ${failure.message ?: failure.javaClass.simpleName}", owner?.statementId, owner?.componentType)
+        rendererLog.warn("Could not $phase OpenUI widget {}", key, failure)
+        // Retry a failed update once even if no session frame arrives. Draws retry every paint.
+        if (phase == "update" && pending == null) pending = layoutFrame
+    }
+
     private fun reportRenderErrors() {
-        val current = renderErrors.values.toList()
+        val current = renderErrors.values + widgetErrors.values
         if (current == reportedRenderErrors) return
         reportedRenderErrors = current
         onRenderErrors(current)
@@ -315,13 +325,16 @@ public class OpenUIScreen @JvmOverloads constructor(
 
     private fun arrange(
         box: MinecraftLayout, x: Int, y: Int, width: Int, arranged: MutableList<PositionedWidget>,
-        stale: Boolean = false,
+        controls: MutableSet<Any>, stale: Boolean = false, parent: NodeIdentity? = null,
     ) {
         val component = box.component
+        val owner = component?.identity ?: parent
         val retained = stale || (component != null && component.identity in renderErrors && retainedLayout(component) === box)
         box.control?.let { control ->
+            controls += control.identity
             try {
                 val widget = widgets.use(control.identity, control.create) {
+                    failedActivity.remove(it)?.let { active -> it.active = active }
                     if (it.width != width || it.height != box.height) it.setSize(width, box.height)
                     if (it.x != x) it.x = x
                     it.setTabOrderGroup(arranged.size)
@@ -331,14 +344,17 @@ public class OpenUIScreen @JvmOverloads constructor(
                         retainedWidgetActivity.remove(it)?.let { active -> it.active = active }
                         control.update(it)
                     }
-                    if (retained || it in failedWidgets) it.active = false
+                    if (retained || control.identity in widgetErrors) {
+                        if (!retained) failedActivity[it] = it.active
+                        it.active = false
+                    }
                 }
-                arranged += PositionedWidget(widget, y, control.identity)
+                arranged += PositionedWidget(widget, y, control.identity, owner)
             } catch (failure: Exception) {
-                rendererLog.warn("Could not update OpenUI widget {}", control.identity, failure)
+                widgetFailure(control.identity, owner, "update", failure)
             }
         }
-        box.children.forEach { arrange(it.layout, x + it.x, y + it.y, it.width, arranged, retained) }
+        box.children.forEach { arrange(it.layout, x + it.x, y + it.y, it.width, arranged, controls, retained, owner) }
     }
 
     private fun paint(box: MinecraftLayout, graphics: GuiGraphicsExtractor, x: Int, y: Int, stale: Boolean = false) {

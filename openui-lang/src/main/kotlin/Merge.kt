@@ -8,7 +8,7 @@ package com.openui.lang
  * statement that is incomplete (an unclosed string or bracket: a cut-off edit) is skipped, not
  * merged (lang-core merges it as written; differs on purpose).
  *
- * Reachability (independent requirement, spec §7) follows references from the root, including into
+ * Reachability (independent requirement, spec §7) follows references from the root and tool declarations, including into
  * the default of a state the reached statements read; writing a state (`@Set($s, ...)`) does not read it.
  */
 public fun mergeStatements(existing: String, patch: String, rootId: String = "root"): String = Merge.merge(existing, patch, rootId)
@@ -17,7 +17,8 @@ internal object Merge {
     private class Parsed(val id: String, val ast: AstNode, val raw: String, val tooDeep: Boolean)
 
     /** lang-core merge.ts: parseStatements, the parser's own split keeping each statement's source text. */
-    private fun parseStatements(input: String): List<Parsed> {
+    private fun parseStatements(source: String): List<Parsed> {
+        val input = ParserPreprocess.preprocess(source)
         val out = ArrayList<Parsed>()
         for (stmt in Statements.split(Lexer.tokenize(input))) {
             val end = if (stmt.end < 0) input.length else stmt.end
@@ -46,6 +47,10 @@ internal object Merge {
         val queue = ArrayList<String>()
         reachable.add(rootId)
         queue.add(rootId)
+        // Tool declarations run independently of the layout. Keep their transitive inputs too.
+        for ((id, ast) in asts) {
+            if (ast is AstNode.Comp && Builtins.isReservedCall(ast.name) && reachable.add(id)) queue.add(id)
+        }
         while (queue.isNotEmpty()) {
             val id = queue.removeAt(queue.size - 1)
             val ast = asts[id] ?: continue
@@ -65,8 +70,7 @@ internal object Merge {
 
     fun merge(existing: String, patch: String, rootId: String): String {
         val existingStmts = parseStatements(existing)
-        val patchStmts = parseStatements(ParserPreprocess.stripFences(patch)).filter { !Statements.autoClose(it.raw).wasIncomplete }
-        if (existingStmts.isEmpty()) return patchStmts.joinToString("\n") { closed(it.raw) }
+        val patchStmts = parseStatements(patch).filter { !Statements.autoClose(it.raw).wasIncomplete }
         if (patchStmts.isEmpty()) return existing
         val merged = HashMap<String, String>()
         val asts = HashMap<String, AstNode>()

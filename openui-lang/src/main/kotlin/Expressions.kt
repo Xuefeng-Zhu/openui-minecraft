@@ -11,7 +11,11 @@ package com.openui.lang
  * node; a chain that would pass the limit becomes `Null` the same way. No AST is ever taller than
  * `NESTING_LIMIT - depth`.
  */
-internal class ExpressionParser private constructor(private val tokens: TokenList) {
+internal class ExpressionParser private constructor(
+    private val tokens: TokenList,
+    private val sourceEnd: Int,
+    private val openCalls: MutableList<AstNode.Comp>?,
+) {
     private var pos = 0
     /** The statement nested past the budget somewhere. */
     var tooDeep = false
@@ -175,8 +179,10 @@ internal class ExpressionParser private constructor(private val tokens: TokenLis
             if (pos == before) pos++
             if (cur() == TokenKind.Comma) pos++
         }
+        val call = AstNode.Comp(name, args.toTypedArray(), null, null, fn, null, false)
+        if (openCalls != null && (cur() != TokenKind.RParen || tokens.start(pos) >= sourceEnd)) openCalls.add(call)
         eat(TokenKind.RParen)
-        return AstNode.Comp(name, args.toTypedArray(), null, null, fn, null, false)
+        return call
     }
 
     private fun parseArr(depth: Int): AstNode {
@@ -227,8 +233,8 @@ internal class ExpressionParser private constructor(private val tokens: TokenLis
         class Parsed(@JvmField val expr: AstNode, @JvmField val tooDeep: Boolean)
 
         /** lang-core expressions.ts: parseExpression. */
-        fun parseExpression(tokens: TokenList): Parsed {
-            val p = ExpressionParser(tokens)
+        fun parseExpression(tokens: TokenList, sourceEnd: Int = Int.MAX_VALUE, openCalls: MutableList<AstNode.Comp>? = null): Parsed {
+            val p = ExpressionParser(tokens, sourceEnd, openCalls)
             val expr = p.parseExpr(0, 0)
             return Parsed(expr, p.tooDeep)
         }

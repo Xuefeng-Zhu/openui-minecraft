@@ -17,7 +17,7 @@ internal object Lexer {
             when (c) {
                 '\n' -> { tokens.add(TokenKind.Newline, null, i); i++; continue }
                 '(' -> { tokens.add(TokenKind.LParen, null, -1); i++; continue }
-                ')' -> { tokens.add(TokenKind.RParen, null, -1); i++; continue }
+                ')' -> { tokens.add(TokenKind.RParen, null, i); i++; continue }
                 '[' -> { tokens.add(TokenKind.LBrack, null, -1); i++; continue }
                 ']' -> { tokens.add(TokenKind.RBrack, null, -1); i++; continue }
                 '{' -> { tokens.add(TokenKind.LBrace, null, -1); i++; continue }

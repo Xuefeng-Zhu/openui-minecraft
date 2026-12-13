@@ -24,6 +24,7 @@ public class StreamParser internal constructor(private val library: Library) {
     private var scanPos = 0
     private var depth = 0
     private var ternary = 0
+    private var awaitingElse = false
     private var inStr = 0.toChar()
     private var esc = false
     private var stmtStart = 0
@@ -66,7 +67,7 @@ public class StreamParser internal constructor(private val library: Library) {
     }
 
     private fun restartScan() {
-        scanPos = completedEnd; depth = 0; ternary = 0; inStr = 0.toChar(); esc = false
+        scanPos = completedEnd; depth = 0; ternary = 0; awaitingElse = false; inStr = 0.toChar(); esc = false
         stmtStart = completedEnd; peek = completedEnd
     }
 
@@ -100,6 +101,7 @@ public class StreamParser internal constructor(private val library: Library) {
         var i = scanPos
         while (i < n) {
             val c = s[lead + i]
+            if (awaitingElse && !isScanSpace(c)) awaitingElse = false
             if (esc) { esc = false; i++; continue }
             if (c == '\\' && inStr != 0.toChar()) { esc = true; i++; continue }
             if (inStr != 0.toChar()) { if (c == inStr) inStr = 0.toChar(); i++; continue }
@@ -107,12 +109,12 @@ public class StreamParser internal constructor(private val library: Library) {
             if (c == '(' || c == '[' || c == '{') depth++
             else if (c == ')' || c == ']' || c == '}') depth = maxOf(0, depth - 1)
             else if (c == '?' && depth == 0) ternary++
-            else if (c == ':' && depth == 0 && ternary > 0) ternary--
+            else if (c == ':' && depth == 0 && ternary > 0) { ternary--; awaitingElse = true }
             else if (c == '\n' && depth <= 0 && ternary <= 0) {
                 if (peek <= i) peek = i + 1
                 while (peek < n && isScanSpace(s[lead + peek])) peek++
                 val next = if (peek < n) s[lead + peek] else 0.toChar()
-                if (next == '?' || (next == ':' && ternary > 0)) { i++; continue }
+                if (next == '?' || awaitingElse) { i++; continue }
                 addStmt(s.substring(lead + stmtStart, lead + i))
                 stmtStart = i + 1
                 completedEnd = i + 1
@@ -162,16 +164,19 @@ public class StreamParser internal constructor(private val library: Library) {
         val completedMap = log.toMap()
         val all = LinkedHashMap(completedMap)
         val pendingStmts = HashSet<Statement>()
+        // Only calls whose closing parenthesis was synthesized are provisional.
+        val openCalls = if (closed.wasIncomplete) mutableListOf<AstNode.Comp>() else null
         for (s in stmts) {
             if (completedMap.containsKey(s.id) && closed.wasIncomplete) continue
-            val stmt = Parser.parseStatement(s)
+            val stmt = Parser.parseStatement(s, pendingText.length, openCalls)
             all[s.id] = stmt
             pendingStmts.add(stmt)
         }
         var tailName: String? = null
         if (tail != null && pendingText.endsWith(tail) && !occursEarlier(pendingText.substring(0, pendingText.length - tail.length), tail)) tailName = tail
         return Parser.buildResult(all, closed.wasIncomplete, log.count + stmts.size, lib,
-            if (tailName != null) PartialRef(tailName, pendingStmts) else null)
+            if (tailName != null) PartialRef(tailName, pendingStmts) else null,
+            openCalls?.mapNotNullTo(HashSet()) { it.componentId }.orEmpty())
     }
 
     /** `/\$\w+$/.exec(buf)`: the `$name` ending the raw text. */
