@@ -101,7 +101,8 @@ public class OpenUIScreen @JvmOverloads constructor(
         closed = true
         subscription.close()
         session.close()
-        onClose()
+        // Calling onClose() here would re-enter Screen.onClose() during removal.
+        onClose.invoke()
     }
 
     override fun extractRenderState(graphics: GuiGraphicsExtractor) {

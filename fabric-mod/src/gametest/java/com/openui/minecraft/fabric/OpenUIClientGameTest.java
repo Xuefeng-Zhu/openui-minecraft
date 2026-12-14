@@ -181,6 +181,31 @@ public final class OpenUIClientGameTest implements FabricClientGameTest {
         retriesQuery(context);
         switchesTabsWithArrowKeys(context);
         context.setScreen(TitleScreen::new);
+        closesScreensInWorld(context);
+    }
+
+    private static void closesScreensInWorld(ClientGameTestContext context) {
+        try (var world = context.worldBuilder().create()) {
+            world.getConnection().waitForChunksDownload();
+            context.waitFor(client -> client.player != null && client.gui.screen() == null, 300);
+            var closes = new int[1];
+            context.runOnClient(client -> {
+                var first = new OpenUIScreen(new OpenUISession(), MinecraftRendererRegistry.Companion.defaults(),
+                    new OpenUITheme(), owner -> Unit.INSTANCE, () -> "", () -> {
+                        closes[0]++;
+                        return Unit.INSTANCE;
+                    });
+                client.gui.setScreen(first);
+                var dashboard = OpenUIClient.INSTANCE.openDemo(client, Demo.DASHBOARD, 200);
+                require(client.gui.screen() == dashboard, "Replacing OpenUI dismissed the new screen");
+                require(closes[0] == 1, "Screen replacement must run the cleanup callback exactly once");
+            });
+            context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+            context.runOnClient(client -> {
+                require(client.gui.screen() == null, "Escape did not return to the world");
+                require(closes[0] == 1, "Closing the dashboard repeated the previous screen's cleanup");
+            });
+        }
     }
 
     private static void dashboard(ClientGameTestContext context) {
