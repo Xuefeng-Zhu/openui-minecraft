@@ -2,6 +2,8 @@
 
 OpenUI is a client-side Fabric mod that turns OpenUI Lang into native Minecraft screens. The live HTTP reader combines queued deltas into one `OpenUISession` update per client tick and applies the final bytes before completing the response. The screen lays out the current tree and keeps existing controls in place while more content streams in.
 
+**Demo video (84 s):** [docs/demo.mp4](docs/demo.mp4). It shows an AI building assistant planning the materials for a village wall: a validated supply request, a Retry, and a reserved crate. Replies are a scripted local stream with sample data.
+
 ## Try it
 
 Use **Minecraft Java Edition 26.4** with Java 25. Install Fabric Loader 0.20.1 or newer for 26.4. Put the mod JAR, Fabric API 0.169.3+26.4 or newer for 26.4, and Fabric Language Kotlin 1.14.4+kotlin.2.5.0 or newer in the instance's `mods` directory.
