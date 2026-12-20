@@ -283,4 +283,26 @@ internal class SessionTest {
             assertEquals(OpenUIValue.of("Alex"), set["name"]?.get("value"))
         }
     }
+
+    @Test
+    fun hostSuppliedCancelRuleSkipsValidation() {
+        val events = mutableListOf<ActionEvent>()
+        val annuler: (RenderNode) -> Boolean = { it.element.props["label"]?.stringOrNull() == "Annuler" }
+        OpenUISession(library, onAction = events::add, isCancel = annuler).use { session ->
+            session.load(
+                """
+                root = Form("contact", Buttons([annuler, cancel]), [FormControl("Nom", name)])
+                name = Input("name", "", "text", {required: true})
+                annuler = Button("Annuler", @ToAssistant("Formulaire annulé"), "secondary")
+                cancel = Button("Cancel", @ToAssistant("Cancel"), "secondary")
+                """.trimIndent(),
+            )
+            assertTrue(session.mountField(assertNotNull(session.frame.node("name")).identity, FieldSpec("Input")))
+            fun press(id: String) = session.press(assertNotNull(session.frame.node(id)).identity, id)
+                .toCompletableFuture().join()
+            assertTrue(press("annuler"))
+            assertFalse(press("cancel"))
+            assertEquals(listOf("Formulaire annulé"), events.map { it.humanFriendlyMessage })
+        }
+    }
 }

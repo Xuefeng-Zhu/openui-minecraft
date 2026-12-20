@@ -30,6 +30,8 @@ public class OpenUISession(
     private val onFrame: (RenderFrame) -> Unit = {},
     private val onAction: (ActionEvent) -> Unit = {},
     private val onErrors: (List<OpenUIError>) -> Unit = {},
+    /** Marks buttons that cancel a form, so they skip validation. Defaults to [isBundledCancel]. */
+    private val isCancel: (RenderNode) -> Boolean = ::isBundledCancel,
 ) : AutoCloseable {
     private enum class StreamState { Ready, Streaming, Failed }
 
@@ -226,12 +228,9 @@ public class OpenUISession(
 
     private fun shouldValidatePress(identity: NodeIdentity, actionProp: String): Boolean {
         if (identity.componentType != "Button") return true
-        val props = frame.node(identity)?.element?.props ?: return true
-        val plan = props[actionProp] as? OpenUIActionPlanValue ?: return true
-        // The bundled form convention uses Cancel with a single cancellation message.
-        val message = (plan.steps.singleOrNull() as? ActionStep.ContinueConversation)?.message
-        if (props["label"]?.stringOrNull().equals("Cancel", ignoreCase = true) &&
-            message?.substringBefore(' ').equals("Cancel", ignoreCase = true)) return false
+        val node = frame.node(identity) ?: return true
+        val plan = node.element.props[actionProp] as? OpenUIActionPlanValue ?: return true
+        if (isCancel(node)) return false
         return plan.steps.any { step ->
             step is ActionStep.ContinueConversation || step is ActionStep.Custom ||
                 (step is ActionStep.Run && step.refType == RefType.Mutation)
@@ -435,4 +434,17 @@ public class OpenUISession(
     }
 
     private fun ensureOpen() = check(!closed) { "Session is closed" }
+}
+
+/**
+ * The bundled form convention for cancel buttons: a button labeled `Cancel` whose action is a single
+ * `@ToAssistant` message starting with the word `Cancel`. Pass another rule as `OpenUISession(isCancel = …)`
+ * for translated or custom labels.
+ */
+public fun isBundledCancel(node: RenderNode): Boolean {
+    val props = node.element.props
+    val plan = props["action"] as? OpenUIActionPlanValue ?: return false
+    val message = (plan.steps.singleOrNull() as? ActionStep.ContinueConversation)?.message ?: return false
+    return props["label"]?.stringOrNull().equals("Cancel", ignoreCase = true) &&
+        message.substringBefore(' ').equals("Cancel", ignoreCase = true)
 }
