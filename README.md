@@ -109,7 +109,7 @@ LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 SDL_VIDEODRIVER=x11 SDL_VIDEO_FORCE_EGL
 - Action buttons become active after successful stream completion. Primary submission actions validate their form. Secondary actions and local resets can run with empty required fields.
 - Shared query requests, visible loading and retry, and patch reconciliation for mutation results and pending actions.
 - A completed live response with no renderable root shows the statement and diagnostic code in the status line. A renderable root keeps its valid children, and failed queries still offer Retry.
-- The default system prompt advertises the Minecraft renderer's components and child descriptors. Other catalog components, such as area and radar charts, still parse and can show placeholder labels.
+- The default system prompt advertises the Minecraft renderer's components and child descriptors. Other catalog components, such as area and radar charts, still parse, show placeholder labels, and report a `render-error` warning through `onRenderErrors` while they are on screen.
 - Native grouped and stacked bar charts, straight and stepped line charts, and pie and donut charts. Charts update when their evaluated data changes. The `natural` line variant draws straight segments.
 
 ## Test coverage

@@ -40,6 +40,7 @@ public class OpenUIScreen @JvmOverloads constructor(
     private val lastPainted = mutableMapOf<NodeIdentity, MinecraftLayout>()
     private val paintFailures = mutableMapOf<NodeIdentity, RenderFrame>()
     private val renderErrors = linkedMapOf<NodeIdentity, OpenUIError>()
+    private val missingRenderers = linkedMapOf<NodeIdentity, OpenUIError>()
     private var reportedRenderErrors = emptyList<OpenUIError>()
     private var layoutFrame = session.frame
     private var positioned = emptyList<PositionedWidget>()
@@ -209,6 +210,7 @@ public class OpenUIScreen @JvmOverloads constructor(
         lastPainted.keys.removeIf { frame.node(it) == null }
         paintFailures.entries.removeIf { (id, failedFrame) -> failedFrame !== frame || frame.node(id) == null }
         renderErrors.keys.removeIf { frame.node(it) == null }
+        missingRenderers.keys.removeIf { frame.node(it) == null }
         tabSelection.retain(frame)
         galleryPages.keys.removeIf { frame.node(it) == null }
         dismissAt.keys.removeIf { frame.node(it) == null }
@@ -285,7 +287,10 @@ public class OpenUIScreen @JvmOverloads constructor(
                 dismissAt.putIfAbsent(id, System.nanoTime() + 3_000_000_000L)
             } else dismissAt.remove(id)
         }
-        val renderer = registry[type] ?: return context.text("[$type]", theme.muted)
+        val renderer = registry[type] ?: run {
+            registry.missingRenderer(node)?.let { missingRenderers.putIfAbsent(id, it) }
+            return context.text("[$type]", theme.muted)
+        }
         val component = MeasuredComponent(id, width)
         if (paintFailures[id] === frame) return retainedLayout(component) ?: context.text("[$type unavailable]", theme.error)
         return try {
@@ -318,7 +323,7 @@ public class OpenUIScreen @JvmOverloads constructor(
     }
 
     private fun reportRenderErrors() {
-        val current = renderErrors.values + widgetErrors.values
+        val current = missingRenderers.values + renderErrors.values + widgetErrors.values
         if (current == reportedRenderErrors) return
         reportedRenderErrors = current
         onRenderErrors(current)

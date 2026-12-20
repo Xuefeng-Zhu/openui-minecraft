@@ -1,5 +1,9 @@
 package com.openui.minecraft.fabric
 
+import com.openui.lang.OpenUIError
+import com.openui.lang.OpenUIErrorCode
+import com.openui.lang.OpenUIErrorSeverity
+import com.openui.lang.OpenUIErrorSource
 import com.openui.lang.OpenUIValue
 import com.openui.minecraft.runtime.NodeIdentity
 import com.openui.minecraft.runtime.OpenUISession
@@ -74,6 +78,16 @@ public class MinecraftRendererRegistry {
     }
 
     internal operator fun get(type: String): MinecraftComponentRenderer? = renderers[type]
+
+    /** A warning for a component this registry cannot draw, or null when it has a renderer. */
+    internal fun missingRenderer(node: RenderNode): OpenUIError? =
+        if (node.identity.componentType in renderers) null else OpenUIError(
+            OpenUIErrorSource.Runtime, OpenUIErrorCode.RenderError,
+            "Component ${node.identity.componentType} has no Minecraft renderer",
+            node.identity.statementId, node.identity.componentType,
+            hint = "Register a MinecraftComponentRenderer for this type.",
+            severity = OpenUIErrorSeverity.Warning,
+        )
 
     public companion object {
         public fun defaults(): MinecraftRendererRegistry = registerDefaults(MinecraftRendererRegistry())
