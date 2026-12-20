@@ -253,4 +253,34 @@ internal class SessionTest {
             assertTrue(session.fieldValue(a, spec)?.stringOrNull().isNullOrEmpty())
         }
     }
+
+    @Test
+    fun boundPageLevelFieldIsSentWithItsNameAndType() {
+        val events = mutableListOf<ActionEvent>()
+        OpenUISession(library, onAction = events::add).use { session ->
+            session.load(
+                """
+                ${'$'}v = ""
+                root = Stack([name, send, preset])
+                name = Input("name", "Name", "text", {}, ${'$'}v)
+                send = Button("Send")
+                preset = Button("Preset", Action([@Set(${'$'}v, "Alex"), @ToAssistant("Preset")]))
+                """.trimIndent(),
+            )
+            val name = assertNotNull(session.frame.node("name")).identity
+            val spec = FieldSpec("Input")
+            assertTrue(session.mountField(name, spec))
+            assertTrue(session.editField(name, spec, OpenUIValue.of("Steve")))
+            assertTrue(session.press(assertNotNull(session.frame.node("send")).identity, "Send").toCompletableFuture().join())
+            val typed = events.last().formState
+            assertEquals(OpenUIValue.of("Steve"), typed["\$v"])
+            assertEquals(OpenUIValue.of("Steve"), typed["name"]?.get("value"))
+            assertEquals(OpenUIValue.of("Input"), typed["name"]?.get("componentType"))
+
+            assertTrue(session.press(assertNotNull(session.frame.node("preset")).identity, "Preset").toCompletableFuture().join())
+            val set = events.last().formState
+            assertEquals(OpenUIValue.of("Alex"), set["\$v"])
+            assertEquals(OpenUIValue.of("Alex"), set["name"]?.get("value"))
+        }
+    }
 }

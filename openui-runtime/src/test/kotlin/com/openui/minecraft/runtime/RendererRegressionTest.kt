@@ -34,7 +34,10 @@ internal class RendererRegressionTest {
             session.push("lo\")")
             val send = assertNotNull(session.end().node("send"))
             assertTrue(session.press(send.identity, "Send").toCompletableFuture().join())
-            assertEquals(OpenUIObject.of("\$name" to ada), events.single().formState)
+            assertEquals(
+                OpenUIObject.of("\$name" to ada, "name" to OpenUIObject.of("value" to ada, "componentType" to OpenUIValue.of("input"))),
+                events.single().formState,
+            )
         }
     }
 

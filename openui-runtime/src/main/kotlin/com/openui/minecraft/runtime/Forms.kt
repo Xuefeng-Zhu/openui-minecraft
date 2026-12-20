@@ -107,7 +107,6 @@ internal class Forms(private var store: Store) {
         val visible = mounted.mapNotNull { (id, spec) ->
             val node = nodes[id]?.takeIf { it.formIdentity === origin.formIdentity } ?: return@mapNotNull null
             val field = field(node, spec) ?: return@mapNotNull null
-            if (form == null && field.binding != null) return@mapNotNull null
             val value = value(field)
             if (value.isNull && saved[field.name] == null) return@mapNotNull null
             field.name to wrapped(field, value)
