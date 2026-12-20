@@ -8,7 +8,12 @@ import com.openui.lang.OpenUIValue
 internal class NodeTree(private val formNameProps: Map<String, String>) {
     private data class Scope(val name: String, val identity: NodeIdentity)
 
-    private data class Key(val label: String, val type: String, val occurrence: Int)
+    /**
+     * A node's place in the tree: its parent's key, then its label and type with an occurrence
+     * count among that parent's children. Scoping the count to the parent keeps a reused reference
+     * on its retained widget when another copy streams in under an earlier sibling.
+     */
+    private data class Key(val parent: Key?, val label: String, val type: String, val occurrence: Int)
 
     private var retained = emptyMap<Key, NodeIdentity>()
 
@@ -25,15 +30,15 @@ internal class NodeTree(private val formNameProps: Map<String, String>) {
     fun build(root: OpenUIElement?): Snapshot {
         val next = LinkedHashMap<Key, NodeIdentity>()
         val nodes = LinkedHashMap<NodeIdentity, RenderNode>()
-        val counts = HashMap<Pair<String, String>, Int>()
+        val counts = HashMap<Triple<Key?, String, String>, Int>()
         val first = LinkedHashMap<String, RenderNode>()
 
-        fun project(element: OpenUIElement, form: Scope?, slot: List<String>, fallback: String): RenderNode {
+        fun project(element: OpenUIElement, parent: Key?, form: Scope?, slot: List<String>, fallback: String): RenderNode {
             val id = element.statementId
             val label = id ?: element.componentId ?: fallback
             val type = element.typeName
-            val occurrence = counts.merge(label to type, 1, Int::plus)!! - 1
-            val key = Key(label, type, occurrence)
+            val occurrence = counts.merge(Triple(parent, label, type), 1, Int::plus)!! - 1
+            val key = Key(parent, label, type, occurrence)
             val identity = retained[key] ?: NodeIdentity(id, type)
             next[key] = identity
             val childForm = formNameProps[type]?.let { element.props[it].text() }?.let { Scope(it, identity) } ?: form
@@ -41,7 +46,7 @@ internal class NodeTree(private val formNameProps: Map<String, String>) {
 
             fun collect(value: OpenUIValue, path: List<String>) {
                 when (value) {
-                    is OpenUIElement -> children += project(value, childForm, path, "$label#$occurrence/${path.joinToString("/")}")
+                    is OpenUIElement -> children += project(value, key, childForm, path, "$label#$occurrence/${path.joinToString("/")}")
                     is OpenUIArray -> value.items.forEachIndexed { index, item -> collect(item, path + index.toString()) }
                     is OpenUIObject -> value.keys.forEach { name -> collect(value[name]!!, path + name) }
                     else -> Unit
@@ -59,7 +64,7 @@ internal class NodeTree(private val formNameProps: Map<String, String>) {
             node.children.forEach(::index)
         }
 
-        val tree = root?.let { project(it, null, emptyList(), "root") }
+        val tree = root?.let { project(it, null, null, emptyList(), "root") }
         tree?.let(::index)
         retained = next
         return Snapshot(tree, nodes.toMap(), first.toMap())

@@ -216,4 +216,41 @@ internal class SessionTest {
             assertNull(session.frame.fieldErrors[name])
         }
     }
+
+    @Test
+    fun reusedReferenceStreamedIntoEarlierFormKeepsLaterFormWidget() {
+        fun editors(session: OpenUISession): Map<String?, RenderNode> {
+            val out = LinkedHashMap<String?, RenderNode>()
+            fun walk(node: RenderNode) {
+                if (node.identity.statementId == "editor") out[node.formName] = node
+                node.children.forEach(::walk)
+            }
+            session.frame.tree?.let(::walk)
+            return out
+        }
+        OpenUISession(library).use { session ->
+            session.push(
+                """
+                root = Stack([first, second])
+                second = Form("B", Buttons([]), [FormControl("Wood", editor)])
+                editor = Input("wood", "")
+                
+                """.trimIndent() + "\n",
+            )
+            val spec = FieldSpec("Input")
+            val inB = assertNotNull(editors(session)["B"]).identity
+            assertTrue(session.editField(inB, spec, OpenUIValue.of("Oak")))
+            session.push("first = Form(\"A\", Buttons([]), [FormControl(\"Wood\", editor)])\n")
+            val after = editors(session)
+            assertEquals(setOf("A", "B"), after.keys)
+            assertSame(inB, after.getValue("B").identity)
+            assertEquals("B", session.frame.node(inB)?.formName)
+            assertTrue(session.editField(inB, spec, OpenUIValue.of("OakX")))
+            session.end()
+            val a = assertNotNull(editors(session)["A"]).identity
+            assertTrue(session.mountField(a, spec))
+            assertEquals(OpenUIValue.of("OakX"), session.fieldValue(inB, spec))
+            assertTrue(session.fieldValue(a, spec)?.stringOrNull().isNullOrEmpty())
+        }
+    }
 }
