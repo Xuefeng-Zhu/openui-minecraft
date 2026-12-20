@@ -103,7 +103,7 @@ LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 SDL_VIDEODRIVER=x11 SDL_VIDEO_FORCE_EGL
 ## Implemented
 
 - Incremental evaluation, retained vanilla buttons and editors, vertical scrolling, and vanilla widget narration.
-- Native stacks, cards and headings, wrapped text, tags, separators, callouts, forms, tables, lists, and tabs. Stacks render strings, numbers, and booleans in order with components. Focus a tab header and use the left or right arrow to switch tabs. The dashboard includes a Minecraft-specific `ProgressBar` component.
+- Native stacks, cards and headings, wrapped text, tags, separators, callouts, forms, tables, lists, and tabs. Stacks render strings, numbers, and booleans in order with components. Table cells that hold components, such as buttons, render as those components. Focus a tab header and use the left or right arrow to switch tabs. The dashboard includes a Minecraft-specific `ProgressBar` component.
 - Image galleries page through pairs of resource-pack textures. External URLs display their alt text or source offline. Sliders support multiple values and skip null entries while preserving their positions in the data.
 - Single-line and multiline edits, cycling selects, checkbox and switch groups, two-way bindings, and form validation. The demo displays assistant and custom actions in local chat and asks for confirmation before opening HTTP(S) links.
 - Action buttons become active after successful stream completion. Primary submission actions validate their form. Secondary actions and local resets can run with empty required fields.

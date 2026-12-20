@@ -199,39 +199,62 @@ private fun listItem(context: MinecraftRenderContext): MinecraftLayout = with(co
         if (label.isEmpty()) MinecraftLayout(0) else actionButton(label), gap = 3)
 }
 
+/** One cell per data item. Element items keep their node so they render as components. */
+internal fun tableCells(column: RenderNode): List<StackChild> {
+    val bySlot = column.children.associateBy(RenderNode::slot)
+    return column.element.props["data"].items().mapIndexed { index, item ->
+        val node = if (item is OpenUIElement) bySlot[listOf("data", index.toString())] else null
+        if (node != null) StackChild.Component(node) else StackChild.Text(item.display())
+    }
+}
+
 private fun table(context: MinecraftRenderContext): MinecraftLayout = with(context) {
     val columns = children("columns")
     if (columns.isEmpty()) return MinecraftLayout(0)
     val labels = columns.map { it.element.props["label"]?.stringOrNull().orEmpty() }
-    val data = columns.map { it.element.props["data"].items() }
+    val data = columns.map(::tableCells)
     val rows = data.maxOf { it.size }
-    val rowHeight = font.lineHeight + theme.spacing
-    val height = (rows + 1) * rowHeight
+    val pad = theme.spacing / 2
+    val textRow = font.lineHeight + theme.spacing
     val numeric = columns.map { it.element.props["type"]?.stringOrNull() == "number" }
-    MinecraftLayout(height) { graphics, x, y ->
+    fun left(column: Int) = width * column / columns.size
+    fun right(column: Int) = width * (column + 1) / columns.size
+    // Element cells are measured at their column width, so rows grow to fit their tallest cell.
+    val placed = mutableListOf<Placement>()
+    val tops = IntArray(rows + 2)
+    tops[1] = textRow
+    for (row in 1..rows) {
+        var height = textRow
+        data.forEachIndexed { column, cells ->
+            val node = (cells.getOrNull(row - 1) as? StackChild.Component)?.node ?: return@forEachIndexed
+            val cellWidth = (right(column) - left(column) - pad * 2).coerceAtLeast(1)
+            val layout = measure(node, cellWidth)
+            placed += Placement(layout, left(column) + pad, tops[row] + pad, cellWidth)
+            height = maxOf(height, layout.height + pad * 2)
+        }
+        tops[row + 1] = tops[row] + height
+    }
+    MinecraftLayout(tops[rows + 1], { graphics, x, y ->
         // Use the screen's scroll clip to visit only rows inside the viewport.
         val clip = graphics.guiHeight()
-        val first = (-y / rowHeight).coerceAtLeast(0)
-        val last = ((clip - y) / rowHeight).coerceAtMost(rows)
-        for (row in first..last) {
-            val top = y + row * rowHeight
+        val first = (tops.binarySearch(-y).let { if (it >= 0) it else -it - 2 }).coerceIn(0, rows)
+        for (row in first..rows) {
+            val top = y + tops[row]
+            if (top >= clip) break
             val background = when {
                 row == 0 -> theme.border
                 row % 2 == 1 -> theme.inset
                 else -> theme.panel
             }
-            graphics.fill(x, top, x + width, top + rowHeight, background)
+            graphics.fill(x, top, x + width, y + tops[row + 1], background)
             labels.forEachIndexed { column, label ->
-                val left = x + width * column / columns.size
-                val right = x + width * (column + 1) / columns.size
-                val pad = theme.spacing / 2
-                val contents = if (row == 0) label else data[column].getOrNull(row - 1).display()
-                val cell = fit(contents, right - left - pad * 2)
-                val start = if (numeric[column]) right - pad - font.width(cell) else left + pad
+                val contents = if (row == 0) label else (data[column].getOrNull(row - 1) as? StackChild.Text)?.value ?: return@forEachIndexed
+                val cell = fit(contents, right(column) - left(column) - pad * 2)
+                val start = if (numeric[column]) x + right(column) - pad - font.width(cell) else x + left(column) + pad
                 graphics.text(font, cell, start, top + pad, theme.text, false)
             }
         }
-    }
+    }, placed)
 }
 
 private fun progressBar(context: MinecraftRenderContext): MinecraftLayout = with(context) {
