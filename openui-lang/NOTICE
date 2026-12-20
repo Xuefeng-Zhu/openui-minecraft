@@ -13,7 +13,7 @@ The exact generator revision for this export is unknown.
 Local Kotlin changes to preserve during upgrades
 * Lexer, Tokens, Expressions, Parser, ParserStream and Types track unfinished calls.
 * Statements and ParserStream continue multiline conditional expressions.
-* Merge prepares both inputs and retains independently declared tools.
+* Merge prepares both inputs and retains independently declared tools and the inputs of state defaults.
 * Materialize and Evaluator handle loop scope, missing items and component access.
 * Store reconciles preview defaults. Library exposes registered call names.
 

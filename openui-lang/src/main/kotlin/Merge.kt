@@ -51,6 +51,8 @@ internal object Merge {
         for ((id, ast) in asts) {
             if (ast is AstNode.Comp && Builtins.isReservedCall(ast.name) && reachable.add(id)) queue.add(id)
         }
+        // State declarations are always kept, so their defaults' inputs are roots of the walk too.
+        for (id in order) if (id.startsWith("$") && asts.containsKey(id) && reachable.add(id)) queue.add(id)
         while (queue.isNotEmpty()) {
             val id = queue.removeAt(queue.size - 1)
             val ast = asts[id] ?: continue
@@ -58,7 +60,6 @@ internal object Merge {
             collectRefs(ast, refs)
             for (ref in refs) if (!reachable.contains(ref) && asts.containsKey(ref)) { reachable.add(ref); queue.add(ref) }
         }
-        for (id in order) if (id.startsWith("$")) reachable.add(id)
         var i = order.size - 1
         while (i >= 0) {
             if (!reachable.contains(order[i])) { merged.remove(order[i]); order.removeAt(i) }

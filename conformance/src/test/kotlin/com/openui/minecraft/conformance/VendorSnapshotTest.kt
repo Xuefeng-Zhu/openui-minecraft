@@ -26,7 +26,7 @@ internal class VendorSnapshotTest {
 
     @Test
     fun vendoredInputsMatchReviewedSnapshots() {
-        assertEquals("d7151413522f034838788b9c009afcbf9a265cbf29e2c6e932954d8ef2dd15f6",
+        assertEquals("22e1f4a98d01c940a37f83981632616688385f7e13a6c8833b26e6de33321b82",
             snapshot(root.resolve("openui-lang/src/main/kotlin")), "Kotlin sources including local changes")
         assertEquals("f8e0223a6033fba495682c2752c8ab9d754a0cdd15ed05b35c306be85c7b950a",
             snapshot(root.resolve("conformance/src/test/resources/1.0")), "OpenUI 1.0 fixtures")
